@@ -1,0 +1,12 @@
+C:\Users\eliaa\Downloads\MORPHR_v9\cursor-morph-rust\target\release\build\unicode-general-category/0e802a37a047765b\out\unicode_general_category-0e802a37a047765b.d: C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\lib.rs C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\category.rs C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\tables.rs C:\Users\eliaa\Downloads\MORPHR_v9\cursor-morph-rust\target\release\build\unicode-general-category/911cbf8cc94dc684\out/category.rs
+
+C:\Users\eliaa\Downloads\MORPHR_v9\cursor-morph-rust\target\release\build\unicode-general-category/0e802a37a047765b\out\libunicode_general_category-0e802a37a047765b.rlib: C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\lib.rs C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\category.rs C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\tables.rs C:\Users\eliaa\Downloads\MORPHR_v9\cursor-morph-rust\target\release\build\unicode-general-category/911cbf8cc94dc684\out/category.rs
+
+C:\Users\eliaa\Downloads\MORPHR_v9\cursor-morph-rust\target\release\build\unicode-general-category/0e802a37a047765b\out\libunicode_general_category-0e802a37a047765b.rmeta: C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\lib.rs C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\category.rs C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\tables.rs C:\Users\eliaa\Downloads\MORPHR_v9\cursor-morph-rust\target\release\build\unicode-general-category/911cbf8cc94dc684\out/category.rs
+
+C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\lib.rs:
+C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\category.rs:
+C:\Users\eliaa\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\unicode-general-category-1.1.0\src\tables.rs:
+C:\Users\eliaa\Downloads\MORPHR_v9\cursor-morph-rust\target\release\build\unicode-general-category/911cbf8cc94dc684\out/category.rs:
+
+# env-dep:OUT_DIR=C:\\Users\\eliaa\\Downloads\\MORPHR_v9\\cursor-morph-rust\\target\\release\\build\\unicode-general-category/911cbf8cc94dc684\\out
