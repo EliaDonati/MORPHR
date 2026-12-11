@@ -4,8 +4,7 @@ rem Baut MORPHR_Setup.exe mit der neuesten morphr.exe (packt sie selbst als morp
 rem
 rem   build.bat                      nimmt die erste gefundene morphr.exe:
 rem                                    1. morphr.exe in diesem Ordner
-rem                                    2. ..\cursor-morph-rust\target\release\morphr.exe
-rem                                    3. ..\target\release\morphr.exe
+rem                                    2. ..\target\release\morphr.exe
 rem   build.bat Pfad\zu\morphr.exe   nimmt genau diese Datei
 rem
 rem Ohne gefundene morphr.exe wird die vorhandene morphr.exe.gz unveraendert verwendet.
@@ -16,8 +15,6 @@ cd /d "%~dp0"
 set "EXE=%~1"
 if defined EXE goto :havepath
 if exist "morphr.exe" set "EXE=morphr.exe"
-if defined EXE goto :havepath
-if exist "..\cursor-morph-rust\target\release\morphr.exe" set "EXE=..\cursor-morph-rust\target\release\morphr.exe"
 if defined EXE goto :havepath
 if exist "..\target\release\morphr.exe" set "EXE=..\target\release\morphr.exe"
 :havepath
@@ -32,19 +29,19 @@ set "FRESH=1"
 goto :build
 
 :nopayload
-echo Keine morphr.exe gefunden - verwende die vorhandene morphr.exe.gz.
+echo FEHLER: Keine frisch gebaute morphr.exe gefunden. Zuerst cargo build --release ausfuehren.
+exit /b 1
 
 :build
 rem Version der App aus Cargo.toml lesen (nur wenn gerade eine frische morphr.exe gepackt wurde), damit der Installer
-rem sie anzeigen und mit GitHub vergleichen kann. Ohne frische EXE gilt die Version aus update.go (= Version der vorhandenen morphr.exe.gz).
+rem sie anzeigen kann. Die Update-Pruefung findet ausschliesslich in der installierten App statt.
 set "VER="
 set "TOML="
-if exist "..\cursor-morph-rust\Cargo.toml" set "TOML=..\cursor-morph-rust\Cargo.toml"
-if not defined TOML if exist "..\Cargo.toml" set "TOML=..\Cargo.toml"
+if exist "..\Cargo.toml" set "TOML=..\Cargo.toml"
 if not defined TOML if exist "Cargo.toml" set "TOML=Cargo.toml"
 if defined FRESH if defined TOML for /f "tokens=2 delims== " %%V in ('findstr /b /c:"version = " "%TOML%"') do if not defined VER set "VER=%%~V"
 set "LDX="
-if defined VER (set "LDX= -X main.appVersion=%VER%") else (echo Hinweis: Version nicht aus Cargo.toml gelesen - der Installer zeigt die in update.go eingetragene Version.)
+if defined VER (set "LDX= -X main.appVersion=%VER%") else (echo Hinweis: Version nicht aus Cargo.toml gelesen - der Installer zeigt seine Fallback-Version 0.0.0.)
 if defined VER echo App-Version: %VER%
 
 set GOOS=windows

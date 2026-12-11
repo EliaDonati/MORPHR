@@ -53,6 +53,9 @@ var appManifest []byte
 //go:embed morphr.ico
 var appIcon []byte
 
+// appVersion wird beim CI-Build direkt aus Cargo.toml gesetzt.
+var appVersion = "0.0.0"
+
 func init() {
 	// Alle Fenster und die Nachrichtenschleife gehören dem Hauptthread.
 	runtime.LockOSThread()
@@ -148,10 +151,6 @@ const (
 	idStatus  = 105
 	idLaunch  = 106
 	idUIAcc   = 107
-	idUpdate  = 108
-
-	WM_APP         = 0x8000
-	wmUpdateResult = WM_APP + 1 // Ergebnis der Versionsprüfung ist da
 )
 
 type point struct{ X, Y int32 }
@@ -200,8 +199,6 @@ var (
 	uiBox         uintptr
 	statusText    uintptr
 	versionText   uintptr
-	updateButton  uintptr
-	updateURL     string
 	installButton uintptr
 	cancelButton  uintptr
 
@@ -309,9 +306,7 @@ func buildUI() {
 	fontUI = makeFont(15, 400)
 	fontTitle = makeFont(30, 700)
 	makeControl(fontTitle, "STATIC", "MORPHR", SS_LEFT, 28, 16, 500, 40, 0)
-	versionText = makeControl(fontUI, "STATIC", "Version "+appVersion+" · prüfe auf neuere Version …", SS_LEFT, 30, 58, 490, 22, 0)
-	updateButton = makeControl(fontUI, "BUTTON", "Neue Version ansehen", WS_TABSTOP|BS_PUSHBUTTON, 355, 22, 170, 30, idUpdate)
-	procShowWindow.Call(updateButton, 0) // erst sichtbar, wenn GitHub eine neuere Version meldet
+	versionText = makeControl(fontUI, "STATIC", "Enthält MORPHR v"+appVersion, SS_LEFT, 30, 58, 490, 22, 0)
 	makeControl(fontUI, "STATIC", "Installationsordner", SS_LEFT, 30, 100, 500, 20, 0)
 	pathEdit = makeControl(fontUI, "EDIT", defaultInstallDir(), WS_BORDER|WS_TABSTOP|ES_AUTOHSCROLL, 30, 124, 490, 28, idPath)
 	makeControl(fontUI, "BUTTON", "Optionen", BS_GROUPBOX, 25, 172, 500, 196, 0)
@@ -357,18 +352,6 @@ func wndProc(hwnd uintptr, message uint32, wp, lp uintptr) uintptr {
 			startInstall(hwnd)
 			return 0
 		}
-		if id == idUpdate && code == BN_CLICKED {
-			openURL(updateURL)
-			return 0
-		}
-	case wmUpdateResult:
-		text, isNew, url := describeUpdate()
-		updateURL = url
-		setText(versionText, text)
-		if isNew {
-			procShowWindow.Call(updateButton, SW_SHOW)
-		}
-		return 0
 	case WM_CLOSE:
 		if installing.Load() {
 			return 0 // während der Installation nicht schliessen
@@ -379,14 +362,6 @@ func wndProc(hwnd uintptr, message uint32, wp, lp uintptr) uintptr {
 	}
 	r, _, _ := procDefWindowProc.Call(hwnd, uintptr(message), wp, lp)
 	return r
-}
-
-// openURL öffnet eine Adresse im Standardbrowser (leer = Release-Übersicht).
-func openURL(url string) {
-	if url == "" {
-		url = releasesURL
-	}
-	procShellExecute.Call(0, uintptr(unsafe.Pointer(w("open"))), uintptr(unsafe.Pointer(w(url))), 0, 0, SW_SHOWNORMAL)
 }
 
 func startInstall(hwnd uintptr) {
@@ -868,13 +843,6 @@ func main() {
 	procShowWindow.Call(hwnd, SW_SHOW)
 	procUpdateWindow.Call(hwnd)
 	procSetFocus.Call(installButton)
-
-	// Neueste Version bei GitHub erfragen, ohne das Fenster zu blockieren.
-	go func() {
-		info, err := fetchLatest()
-		storeUpdateResult(info, err)
-		procPostMessage.Call(hwnd, wmUpdateResult, 0, 0)
-	}()
 
 	var m msg
 	for {
