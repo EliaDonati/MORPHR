@@ -1,0 +1,61 @@
+name: Build Windows app and UIAccess installer
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Check release tag matches Cargo.toml
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart("v")
+          $line = Select-String -Path "cursor-morph-rust/Cargo.toml" -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $line) { throw "Version in Cargo.toml not found." }
+          $version = $line.Matches[0].Groups[1].Value
+          if ($tag -ne $version) { throw "Release tag v$tag does not match Cargo.toml version $version." }
+          Write-Host "Building MORPHR $version"
+
+      # Rust (stable, x86_64-pc-windows-msvc) ist auf windows-latest vorinstalliert.
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: cursor-morph-rust
+
+      - name: Install NSIS (nur falls nicht vorhanden)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+          }
+
+      - name: Build MORPHR
+        working-directory: cursor-morph-rust
+        run: cargo build --release --locked
+
+      - name: Build signed UIAccess installer
+        working-directory: cursor-morph-rust
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          MORPHR_SIGNING_CERT_BASE64: ${{ secrets.MORPHR_SIGNING_CERT_BASE64 }}
+          MORPHR_SIGNING_CERT_PASSWORD: ${{ secrets.MORPHR_SIGNING_CERT_PASSWORD }}
+        run: .\installer\build-installer.ps1 -SkipBuild
+
+      - name: Publish release with installer
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            cursor-morph-rust/dist/MORPHR-Setup-*.exe
+            cursor-morph-rust/dist/MORPHR-CodeSigning.cer
+          generate_release_notes: true
