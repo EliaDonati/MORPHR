@@ -51,17 +51,30 @@ function Add-CertificateToStore {
         [Parameter(Mandatory = $true)][System.Security.Cryptography.X509Certificates.StoreName]$StoreName
     )
 
+    Write-Step "[$StoreName] Erstelle X509Store-Objekt ..."
     $store = New-Object System.Security.Cryptography.X509Certificates.X509Store(
         $StoreName,
         [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
     )
     try {
+        Write-Step "[$StoreName] Oeffne Zertifikatsspeicher (ReadWrite) ..."
         $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-        $store.Add($Certificate)
+        Write-Step "[$StoreName] Zertifikatsspeicher geoeffnet. Pruefe vorhandenen Thumbprint ..."
+        $existing = @($store.Certificates | Where-Object { $_.Thumbprint -eq $Certificate.Thumbprint })
+        if ($existing.Count -gt 0) {
+            Write-Step "[$StoreName] Zertifikat ist bereits vorhanden; Import wird uebersprungen."
+        }
+        else {
+            Write-Step "[$StoreName] Fuege Zertifikat hinzu (Thumbprint: $($Certificate.Thumbprint)) ..."
+            $store.Add($Certificate)
+            Write-Step "[$StoreName] Zertifikat erfolgreich hinzugefuegt."
+        }
     }
     finally {
+        Write-Step "[$StoreName] Schliesse Zertifikatsspeicher ..."
         $store.Close()
         $store.Dispose()
+        Write-Step "[$StoreName] Zertifikatsspeicher geschlossen."
     }
 }
 
