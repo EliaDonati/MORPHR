@@ -12,6 +12,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$script:BuildStart = Get-Date
+function Write-Step {
+    param([Parameter(Mandatory=$true)][string]$Message)
+    $elapsed = (Get-Date) - $script:BuildStart
+    Write-Host ("[{0}] [+{1}] {2}" -f (Get-Date -Format 'HH:mm:ss'), $elapsed.ToString('mm\:ss'), $Message)
+}
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
@@ -25,7 +31,7 @@ $parts = @($core.Split('.') | ForEach-Object { if ($_ -match '^\d+$') { $_ } els
 while ($parts.Count -lt 4) { $parts += '0' }
 $version4 = ($parts[0..3] -join '.')
 Write-Host "MORPHR Version $version"
-Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Installer-Vorbereitung gestartet."
+Write-Step "Installer-Vorbereitung gestartet."
 
 # --- 1. Release-Build ---------------------------------------------------------------------------
 $exe = Join-Path $root 'target\release\morphr.exe'
@@ -77,17 +83,17 @@ function Find-WindowsSdkTool {
     return $null
 }
 
-Write-Host 'Suche mt.exe im Windows SDK ...'
+Write-Step 'Suche mt.exe im Windows SDK ...'
 $mtPath = Find-WindowsSdkTool -ToolName 'mt.exe'
 if (-not $mtPath) { throw 'mt.exe (Windows SDK) nicht gefunden. Windows SDK muss installiert sein.' }
-Write-Host "mt.exe gefunden: $mtPath"
+Write-Step "mt.exe gefunden: $mtPath"
 
 # Run mt.exe with a hard timeout and capture its output, so the Actions log shows
 # whether manifest embedding is the step that is taking too long.
 $mtStdout = Join-Path $env:TEMP 'morphr-mt-stdout.txt'
 $mtStderr = Join-Path $env:TEMP 'morphr-mt-stderr.txt'
 Remove-Item $mtStdout, $mtStderr -Force -ErrorAction SilentlyContinue
-Write-Host "[$(Get-Date -Format 'HH:mm:ss')] UIAccess-Manifest wird eingebettet ..."
+Write-Step "UIAccess-Manifest wird eingebettet ..."
 $mtProcess = Start-Process -FilePath $mtPath `
     -ArgumentList @('-nologo', '-manifest', ('"' + $manifest + '"'), ('-outputresource:"' + $exe + '";#1')) `
     -PassThru -NoNewWindow -RedirectStandardOutput $mtStdout -RedirectStandardError $mtStderr
@@ -98,54 +104,92 @@ if (-not $mtProcess.WaitForExit(30000)) {
 if (Test-Path $mtStdout) { Get-Content $mtStdout | ForEach-Object { Write-Host $_ } }
 if (Test-Path $mtStderr) { Get-Content $mtStderr | ForEach-Object { Write-Host $_ } }
 if ($mtProcess.ExitCode -ne 0) { throw "UIAccess-Manifest konnte nicht eingebettet werden (mt.exe Exit-Code $($mtProcess.ExitCode))." }
-Write-Host "[$(Get-Date -Format 'HH:mm:ss')] UIAccess-Manifest erfolgreich eingebettet."
+Write-Step "UIAccess-Manifest erfolgreich eingebettet."
 
 # Zertifikat kommt als Base64-PFX aus GitHub Secrets (MORPHR_SIGNING_CERT_BASE64).
-# Ohne vertrauenswuerdiges Code-Signing-Zertifikat darf kein vermeintlich UIAccess-faehiger
-# Installer erzeugt werden.
+# Fortschrittsmeldungen enthalten niemals den Inhalt der Secrets oder das Passwort.
+Write-Step 'Pruefe vorhandene GitHub-Signing-Secrets ...'
 $certB64 = $env:MORPHR_SIGNING_CERT_BASE64
 $certPassword = $env:MORPHR_SIGNING_CERT_PASSWORD
 if ([string]::IsNullOrWhiteSpace($certB64) -or [string]::IsNullOrWhiteSpace($certPassword)) {
-    throw 'UIAccess-Build abgebrochen: GitHub Secrets MORPHR_SIGNING_CERT_BASE64 und MORPHR_SIGNING_CERT_PASSWORD fehlen. UIAccess benoetigt eine von Windows vertraute Code-Signing-Signatur.'
+    throw 'UIAccess-Build abgebrochen: GitHub Secrets MORPHR_SIGNING_CERT_BASE64 und MORPHR_SIGNING_CERT_PASSWORD fehlen.'
 }
+Write-Step ("Signing-Secrets vorhanden (Base64-Laenge: {0}; Passwort ist gesetzt)." -f $certB64.Length)
+
 $certPath = Join-Path $env:TEMP 'morphr-signing.pfx'
-[IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($certB64))
 try {
+    Write-Step 'Dekodiere Base64-Zertifikat ...'
+    $pfxBytes = [Convert]::FromBase64String($certB64)
+    Write-Step ("Base64 erfolgreich dekodiert ({0} Bytes)." -f $pfxBytes.Length)
+
+    Write-Step "Schreibe temporaere PFX-Datei: $certPath"
+    [IO.File]::WriteAllBytes($certPath, $pfxBytes)
+    Write-Step ("PFX-Datei geschrieben ({0} Bytes)." -f (Get-Item $certPath).Length)
+    Remove-Variable pfxBytes -ErrorAction SilentlyContinue
+
+    Write-Step 'Wandle PFX-Passwort in SecureString um ...'
     $pfxPasswordSecure = ConvertTo-SecureString $certPassword -AsPlainText -Force
+    Write-Step 'SecureString erstellt. Pruefe PFX-Datei und Passwort mit Get-PfxData ...'
     $pfxData = Get-PfxData -FilePath $certPath -Password $pfxPasswordSecure
+    Write-Step 'Get-PfxData erfolgreich; PFX-Inhalt ist lesbar.'
+
+    Write-Step 'Suche das oeffentliche End-Entity-Zertifikat in der PFX ...'
     $publicCert = $pfxData.EndEntityCertificates | Select-Object -First 1
     if (-not $publicCert) { throw 'Kein Signaturzertifikat in der PFX-Datei gefunden.' }
-    $certFile = Join-Path $dist 'MORPHR-CodeSigning.cer'
-    Export-Certificate -Cert $publicCert -FilePath $certFile -Type CERT -Force | Out-Null
     $certThumbprint = $publicCert.Thumbprint
+    Write-Step ("Zertifikat gefunden: Subject='{0}', Thumbprint={1}, Ablauf={2}." -f $publicCert.Subject, $certThumbprint, $publicCert.NotAfter)
 
-    # Trust this self-signed certificate only on the temporary GitHub Actions runner.
+    $certFile = Join-Path $dist 'MORPHR-CodeSigning.cer'
+    Write-Step "Exportiere oeffentliches Zertifikat nach $certFile ..."
+    Export-Certificate -Cert $publicCert -FilePath $certFile -Type CERT -Force | Out-Null
+    Write-Step ("CER-Export erfolgreich ({0} Bytes)." -f (Get-Item $certFile).Length)
+
+    Write-Step 'Importiere Zertifikat in Cert:\CurrentUser\Root (temporarer GitHub-Runner) ...'
     Import-Certificate -FilePath $certFile -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
-    Import-Certificate -FilePath $certFile -CertStoreLocation 'Cert:\CurrentUser\TrustedPublisher' | Out-Null
+    Write-Step 'Import in CurrentUser\Root abgeschlossen.'
 
-    Write-Host 'Suche signtool.exe im Windows SDK ...'
+    Write-Step 'Importiere Zertifikat in Cert:\CurrentUser\TrustedPublisher ...'
+    Import-Certificate -FilePath $certFile -CertStoreLocation 'Cert:\CurrentUser\TrustedPublisher' | Out-Null
+    Write-Step 'Import in CurrentUser\TrustedPublisher abgeschlossen.'
+
+    Write-Step 'Suche signtool.exe im Windows SDK ...'
     $signtoolPath = Find-WindowsSdkTool -ToolName 'signtool.exe'
     if (-not $signtoolPath) { throw 'signtool.exe (Windows SDK) nicht gefunden.' }
-    Write-Host "signtool.exe gefunden: $signtoolPath"
-    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] MORPHR.exe wird signiert ..."
+    Write-Step "signtool.exe gefunden: $signtoolPath"
+
+    Write-Step 'Starte Code-Signierung von morphr.exe (Online-Zeitstempel; Netzwerk erforderlich) ...'
+    $signStart = Get-Date
     & $signtoolPath sign /fd SHA256 /f $certPath /p $certPassword /tr http://timestamp.digicert.com /td SHA256 $exe
-    if ($LASTEXITCODE -ne 0) { throw 'MORPHR-Code-Signierung fehlgeschlagen.' }
-    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Signatur wird geprueft ..."
+    $signExitCode = $LASTEXITCODE
+    Write-Step ("SignTool sign beendet nach {0} mit Exit-Code {1}." -f ((Get-Date) - $signStart).ToString('mm\:ss'), $signExitCode)
+    if ($signExitCode -ne 0) { throw "MORPHR-Code-Signierung fehlgeschlagen (SignTool Exit-Code $signExitCode)." }
+
+    Write-Step 'Starte Signaturpruefung (signtool verify /pa /v) ...'
+    $verifyStart = Get-Date
     & $signtoolPath verify /pa /v $exe
-    if ($LASTEXITCODE -ne 0) { throw 'Signaturpruefung fehlgeschlagen.' }
-    Write-Host "[$(Get-Date -Format 'HH:mm:ss')] Signatur erfolgreich geprueft."
+    $verifyExitCode = $LASTEXITCODE
+    Write-Step ("SignTool verify beendet nach {0} mit Exit-Code {1}." -f ((Get-Date) - $verifyStart).ToString('mm\:ss'), $verifyExitCode)
+    if ($verifyExitCode -ne 0) { throw "Signaturpruefung fehlgeschlagen (SignTool Exit-Code $verifyExitCode)." }
+    Write-Step 'Signatur erfolgreich geprueft.'
+} catch {
+    Write-Step ("FEHLER im Zertifikats-/Signaturabschnitt: {0}" -f $_.Exception.Message)
+    throw
 } finally {
+    Write-Step 'Entferne temporaere PFX-Datei ...'
     Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+    Write-Step 'Temporaere PFX-Bereinigung abgeschlossen.'
 }
 
 # Build-ID: erkennt einen neuen Build auch dann, wenn die Versionsnummer gleich geblieben ist.
+Write-Step 'Berechne Build-ID (SHA-256) ...'
 $buildId = (Get-FileHash $exe -Algorithm SHA256).Hash.Substring(0, 16).ToLower()
+Write-Step "Build-ID erstellt: $buildId"
 
 # Symbol fuer Installer, Verknuepfungen und Deinstallation (die App schreibt es selbst).
 $ico = Join-Path $dist 'morphr.ico'
 if (Test-Path $ico) { Remove-Item $ico -Force }
 try {
-    Write-Host 'Erzeuge App-Symbol (maximal 20 Sekunden) ...'
+    Write-Step 'Erzeuge App-Symbol (maximal 20 Sekunden) ...'
     $iconProcess = Start-Process -FilePath $exe -ArgumentList @('--write-icon', ('"' + $ico + '"')) -PassThru -WindowStyle Hidden
     if (-not $iconProcess.WaitForExit(20000)) {
         Stop-Process -Id $iconProcess.Id -Force -ErrorAction SilentlyContinue
@@ -165,13 +209,13 @@ function Find-Makensis {
     }
     return $null
 }
-Write-Host 'Suche NSIS makensis.exe ...'
+Write-Step 'Suche NSIS makensis.exe ...'
 $makensis = Find-Makensis
 if (-not $makensis) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Write-Host 'NSIS wird per winget installiert (einmalig, UAC-Abfrage moeglich) ...'
+        Write-Step 'NSIS wird per winget installiert (einmalig, UAC-Abfrage moeglich) ...'
         & winget install --id NSIS.NSIS -e --silent --accept-package-agreements --accept-source-agreements
-        Write-Host 'Suche NSIS makensis.exe ...'
+        Write-Step 'Suche NSIS makensis.exe ...'
         $makensis = Find-Makensis
     }
 }
@@ -186,7 +230,7 @@ $nsi = Join-Path $PSScriptRoot 'morphr.nsi'
 $defs = @("/DVERSION=$version", "/DVERSION4=$version4", "/DBUILDID=$buildId", "/DPAYLOAD=$exe", "/DOUTFILE=$out", "/DCERTFILE=$certFile", "/DCERTTHUMBPRINT=$certThumbprint")
 if ((Test-Path $ico) -and ((Get-Item $ico).Length -gt 0)) { $defs += "/DICON=$ico" }
 
-Write-Host "Starte NSIS: $makensis"
+Write-Step "Starte NSIS: $makensis"
 Push-Location $PSScriptRoot
 try {
     & $makensis /V2 @defs $nsi
@@ -194,7 +238,7 @@ try {
 } finally { Pop-Location }
 
 Write-Host ''
-Write-Host "Fertig: $out"
+Write-Step "Fertig: $out"
 Write-Host 'Doppelklick auf diese Datei installiert MORPHR oder aktualisiert eine vorhandene Installation.'
 Write-Host 'Protokoll der Installation: %TEMP%\MORPHR-Setup.log'
 Write-Host 'Stille Installation/Update ohne Fenster:  MORPHR-Setup-<Version>.exe /S'
