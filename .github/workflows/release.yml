@@ -49,5 +49,7 @@ jobs:
       - name: Publish release with installer
         uses: softprops/action-gh-release@v2
         with:
-          files: cursor-morph-rust/dist/MORPHR-Setup-*.exe
+          files: |
+            cursor-morph-rust/dist/MORPHR-Setup-*.exe
+            cursor-morph-rust/dist/MORPHR-CodeSigning.cer
           generate_release_notes: true
