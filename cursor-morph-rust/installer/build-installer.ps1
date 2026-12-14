@@ -170,7 +170,7 @@ try {
             Write-Step ("Zertifikatimport nach {0}: Versuch {1}/{2} ..." -f $StoreName, $attempt, $MaxAttempts)
             $process = $null
             try {
-                $arguments = @('-user', '-f', '-addstore', $StoreName, ('"' + $CertificatePath + '"'))
+                $arguments = @('-f', '-addstore', $StoreName, ('"' + $CertificatePath + '"'))
                 $process = Start-Process -FilePath $certutilPath `
                     -ArgumentList $arguments `
                     -PassThru -NoNewWindow `
