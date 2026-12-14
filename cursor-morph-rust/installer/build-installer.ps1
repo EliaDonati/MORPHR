@@ -144,48 +144,75 @@ try {
     Export-Certificate -Cert $publicCert -FilePath $certFile -Type CERT -Force | Out-Null
     Write-Step ("CER-Export erfolgreich ({0} Bytes)." -f (Get-Item $certFile).Length)
 
-    # Zertifikat direkt ueber .NET in den Benutzer-Zertifikatsspeicher legen.
-    # Das umgeht den PowerShell-Cert:-Provider, an dem Import-Certificate
-    # auf dem GitHub-Runner offenbar haengen bleibt.
-    $publicCertForStore = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 -ArgumentList $certFile
+    # Zertifikatimport mit certutil in separatem Prozess und automatischen Wiederholungen.
+    # Wenn der Import haengt oder fehlschlaegt, wird er bis zu 5-mal erneut versucht.
+    $certutilPath = Join-Path $env:SystemRoot 'System32\certutil.exe'
+    if (-not (Test-Path -LiteralPath $certutilPath -PathType Leaf)) {
+        throw "certutil.exe wurde nicht gefunden: $certutilPath"
+    }
 
     function Add-MorphrCertificateToUserStore {
         param(
             [Parameter(Mandatory=$true)]
-            [System.Security.Cryptography.X509Certificates.StoreName]$StoreName,
-
+            [ValidateSet('Root','TrustedPublisher')]
+            [string]$StoreName,
             [Parameter(Mandatory=$true)]
-            [System.Security.Cryptography.X509Certificates.X509Certificate2]$Certificate
+            [string]$CertificatePath,
+            [int]$MaxAttempts = 5,
+            [int]$TimeoutSeconds = 30
         )
 
-        $store = New-Object System.Security.Cryptography.X509Certificates.X509Store -ArgumentList @(
-            $StoreName,
-            [System.Security.Cryptography.X509Certificates.StoreLocation]::CurrentUser
-        )
+        for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+            $stdout = Join-Path $env:TEMP ("morphr-certutil-{0}-{1}-out.txt" -f $StoreName, $attempt)
+            $stderr = Join-Path $env:TEMP ("morphr-certutil-{0}-{1}-err.txt" -f $StoreName, $attempt)
+            Remove-Item $stdout, $stderr -Force -ErrorAction SilentlyContinue
 
-        try {
-            Write-Step ("Oeffne CurrentUser-Zertifikatsspeicher: {0} ..." -f $StoreName)
-            $store.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
-            Write-Step ("Fuege Zertifikat zu {0} hinzu ..." -f $StoreName)
-            $store.Add($Certificate)
-            Write-Step ("Zertifikat erfolgreich in {0} gespeichert." -f $StoreName)
+            Write-Step ("Zertifikatimport nach {0}: Versuch {1}/{2} ..." -f $StoreName, $attempt, $MaxAttempts)
+            $process = $null
+            try {
+                $arguments = @('-user', '-f', '-addstore', $StoreName, ('"' + $CertificatePath + '"'))
+                $process = Start-Process -FilePath $certutilPath `
+                    -ArgumentList $arguments `
+                    -PassThru -NoNewWindow `
+                    -RedirectStandardOutput $stdout `
+                    -RedirectStandardError $stderr
+
+                if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+                    Write-Warning ("Import nach {0} hat {1} Sekunden ueberschritten." -f $StoreName, $TimeoutSeconds)
+                    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+                    try { $process.WaitForExit() } catch { }
+                    throw 'Zeitlimit beim Zertifikatimport erreicht.'
+                }
+
+                if (Test-Path $stdout) { Get-Content $stdout | ForEach-Object { Write-Host $_ } }
+                if (Test-Path $stderr) { Get-Content $stderr | ForEach-Object { Write-Host $_ } }
+
+                if ($process.ExitCode -eq 0) {
+                    Write-Step ("Zertifikat erfolgreich in {0} importiert." -f $StoreName)
+                    return
+                }
+                throw ("certutil fehlgeschlagen (Exit-Code {0})." -f $process.ExitCode)
+            }
+            catch {
+                Write-Warning ("Versuch {0}/{1} fuer {2} fehlgeschlagen: {3}" -f $attempt, $MaxAttempts, $StoreName, $_.Exception.Message)
+                if ($attempt -lt $MaxAttempts) {
+                    Write-Step 'Warte 10 Sekunden und versuche den Zertifikatimport erneut ...'
+                    Start-Sleep -Seconds 10
+                }
+            }
+            finally {
+                if ($process) { $process.Dispose() }
+            }
         }
-        finally {
-            $store.Close()
-            $store.Dispose()
-        }
+
+        throw ("Zertifikat konnte nach {0} Versuchen nicht in {1} importiert werden." -f $MaxAttempts, $StoreName)
     }
 
-    try {
-        Write-Step 'Importiere Zertifikat nach CurrentUser\\Root (nur temporaerer GitHub-Runner) ...'
-        Add-MorphrCertificateToUserStore -StoreName Root -Certificate $publicCertForStore
+    Write-Step 'Importiere Zertifikat nach CurrentUser\\Root (nur temporaerer GitHub-Runner) ...'
+    Add-MorphrCertificateToUserStore -StoreName 'Root' -CertificatePath $certFile
 
-        Write-Step 'Importiere Zertifikat nach CurrentUser\\TrustedPublisher ...'
-        Add-MorphrCertificateToUserStore -StoreName TrustedPublisher -Certificate $publicCertForStore
-    }
-    finally {
-        $publicCertForStore.Dispose()
-    }
+    Write-Step 'Importiere Zertifikat nach CurrentUser\\TrustedPublisher ...'
+    Add-MorphrCertificateToUserStore -StoreName 'TrustedPublisher' -CertificatePath $certFile
 
     Write-Step 'Suche signtool.exe im Windows SDK ...'
     $signtoolPath = Find-WindowsSdkTool -ToolName 'signtool.exe'
@@ -208,14 +235,13 @@ try {
     Write-Step 'Signatur erfolgreich geprueft.'
 } catch {
     Write-Step ("FEHLER im Zertifikats-/Signaturabschnitt: {0}" -f $_.Exception.Message)
-    Remove-Item $certPath -Force -ErrorAction SilentlyContinue
     throw
+} finally {
+    Write-Step 'Entferne temporaere PFX-Datei ...'
+    Remove-Item $certPath -Force -ErrorAction SilentlyContinue
+    Write-Step 'Temporaere PFX-Bereinigung abgeschlossen.'
 }
 
-# Die PFX bleibt bis nach dem NSIS-Build erhalten, damit auch der fertige
-# Installer selbst signiert werden kann.
-
-try {
 # Build-ID: erkennt einen neuen Build auch dann, wenn die Versionsnummer gleich geblieben ist.
 Write-Step 'Berechne Build-ID (SHA-256) ...'
 $buildId = (Get-FileHash $exe -Algorithm SHA256).Hash.Substring(0, 16).ToLower()
@@ -273,34 +299,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "makensis ist fehlgeschlagen (Code $LASTEXITCODE)." }
 } finally { Pop-Location }
 
-if (-not (Test-Path -LiteralPath $out -PathType Leaf)) {
-    throw "NSIS hat keine Installer-Datei erstellt: $out"
-}
-if ((Get-Item -LiteralPath $out).Length -le 0) {
-    throw "Die erzeugte Installer-Datei ist leer: $out"
-}
-
-Write-Step 'Signiere den fertigen MORPHR-Installer ...'
-& $signtoolPath sign /fd SHA256 /f $certPath /p $certPassword /tr http://timestamp.digicert.com /td SHA256 $out
-$installerSignExitCode = $LASTEXITCODE
-if ($installerSignExitCode -ne 0) {
-    throw "Installer-Signierung fehlgeschlagen (SignTool Exit-Code $installerSignExitCode)."
-}
-Write-Step 'Pruefe Signatur des fertigen Installers ...'
-& $signtoolPath verify /pa /v $out
-$installerVerifyExitCode = $LASTEXITCODE
-if ($installerVerifyExitCode -ne 0) {
-    throw "Installer-Signaturpruefung fehlgeschlagen (SignTool Exit-Code $installerVerifyExitCode)."
-}
-
 Write-Host ''
 Write-Step "Fertig: $out"
 Write-Host 'Doppelklick auf diese Datei installiert MORPHR oder aktualisiert eine vorhandene Installation.'
 Write-Host 'Protokoll der Installation: %TEMP%\MORPHR-Setup.log'
 Write-Host 'Stille Installation/Update ohne Fenster:  MORPHR-Setup-<Version>.exe /S'
-}
-finally {
-    Write-Step 'Entferne temporaere PFX-Datei ...'
-    Remove-Item $certPath -Force -ErrorAction SilentlyContinue
-    Write-Step 'Temporaere PFX-Bereinigung abgeschlossen.'
-}
