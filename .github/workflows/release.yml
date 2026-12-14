@@ -1,0 +1,111 @@
+name: Build and publish MORPHR
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Windows app and installer
+    runs-on: windows-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Find MORPHR project folder
+        shell: pwsh
+        run: |
+          if (Test-Path "Cargo.toml") {
+            $projectRoot = "."
+          }
+          elseif (Test-Path "cursor-morph-rust/Cargo.toml") {
+            $projectRoot = "cursor-morph-rust"
+          }
+          else {
+            throw "Cargo.toml wurde weder im Repository-Hauptordner noch in cursor-morph-rust gefunden."
+          }
+
+          "PROJECT_ROOT=$projectRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check release tag matches Cargo.toml
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $cargoFile = Join-Path $env:PROJECT_ROOT "Cargo.toml"
+          $match = Select-String -Path $cargoFile -Pattern '^\s*version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $match) { throw "Version in Cargo.toml nicht gefunden." }
+
+          $cargoVersion = $match.Matches[0].Groups[1].Value
+          $tagVersion = "${{ github.ref_name }}".TrimStart("v")
+
+          if ($cargoVersion -ne $tagVersion) {
+            throw "Versionsnummer stimmt nicht überein: Cargo.toml=$cargoVersion, Git-Tag=$tagVersion"
+          }
+
+          "MORPHR_VERSION=$cargoVersion" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Version $cargoVersion stimmt mit dem Git-Tag überein."
+
+      - name: Build MORPHR
+        shell: pwsh
+        run: |
+          cargo build --release --locked --manifest-path "$env:PROJECT_ROOT/Cargo.toml"
+          if ($LASTEXITCODE -ne 0) { throw "Rust-Build fehlgeschlagen." }
+
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS-Installation fehlgeschlagen." }
+
+          $nsisPath = "${env:ProgramFiles(x86)}\NSIS"
+          if (-not (Test-Path "$nsisPath\makensis.exe")) {
+            $nsisPath = "$env:ProgramFiles\NSIS"
+          }
+          if (-not (Test-Path "$nsisPath\makensis.exe")) {
+            throw "makensis.exe wurde nach der NSIS-Installation nicht gefunden."
+          }
+
+          "$nsisPath" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Build MORPHR Setup
+        shell: pwsh
+        run: |
+          $script = Join-Path $env:PROJECT_ROOT "installer\build-installer.ps1"
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -SkipBuild
+          if ($LASTEXITCODE -ne 0) { throw "Installer-Build fehlgeschlagen." }
+
+          $setup = Get-ChildItem (Join-Path $env:PROJECT_ROOT "dist") -Filter "MORPHR-Setup-*.exe" |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+
+          if (-not $setup) { throw "Die fertige MORPHR-Setup.exe wurde nicht erstellt." }
+
+          "SETUP_PATH=$($setup.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Installer erstellt: $($setup.Name)"
+
+      - name: Upload installer as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MORPHR-Setup
+          path: ${{ env.SETUP_PATH }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MORPHR v${{ env.MORPHR_VERSION }}
+          generate_release_notes: true
+          files: ${{ env.SETUP_PATH }}
