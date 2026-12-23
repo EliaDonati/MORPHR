@@ -996,3 +996,15 @@ Der Eintrag für 0.29.5 fehlte in `intro.rs` (der Test `newest_entry_matches_car
 - **Das aktive Paket lässt sich nicht verschieben** (die ZIP ist unter Windows geöffnet, `ZipArchive<File>`; genau wie beim Entfernen). Erst ein anderes Paket aktivieren.
 - Pro-App-Regeln und Profile verweisen weiter per **Namen** auf Pakete; die Ordner ändern daran nichts. Neue Downloads landen im Hauptordner.
 - Nicht auf Windows gebaut; Typprüfung unter Linux ohne neue Fehler. Auf Windows prüfen: Ordner anlegen, Paket verschieben (inkl. Vorschau), Ordner öffnen/zurück, leeren Ordner löschen, aktives Paket verschieben (Meldung), Neustart (Pakete in Ordnern werden gefunden).
+
+### Download-Fenster mit Ordner-Filtern
+- „Pakete herunterladen“: Filter-Chips „Alle“ + ein Chip je Ordner direkt unter `CursorPacks` (Unterordner zählen zum obersten Ordner). Darunter Karten in zwei Spalten (schmal: eine). Die Ordnerkarten mit „Öffnen“/„Zurück“ sind entfallen.
+- Die Listen werden beim Öffnen des Tabs von selbst geladen (`load_pack_catalog`, eine Anfrage pro Ordner, bleibt bis Programmende). Fehlschläge werden erst nach „Aktualisieren“ wiederholt. GitHub erlaubt ohne Anmeldung 60 Anfragen pro Stunde.
+- Reine Logik in `packdl.rs`: `catalog`, `next_unloaded`, `top_folder` (Test `catalog_collects_all_folders`).
+- Nicht kompiliert (keine Rust-Umgebung); auf Windows mit `cargo test` und `cargo build --release` prüfen.
+
+
+## Animierte Paket-Vorschau (Version 0.31.0)
+- Maus über einer Paketkachel: Die Vorschau links spielt die Animationen aller Cursor ab (Tempo = `anim_speed`). Ohne Hover Standbilder. Läuft unabhängig von der Einstellung für Dauer-Animationen. Download-Karten sind unverändert.
+- `cursorfmt::animation`, `packs::fit_thumbs` (gemeinsamer Ausschnitt am Klickpunkt), `main.rs` `PackAnim`/`update_pack_anim`/`for_each_pack_cursor`. Höchstens 90 Schritte je Cursor, nur ein Paket im Speicher, nicht in der `.thumbs`-Datei gespeichert.
+- Nicht gebaut (`eframe` fehlte): auf Windows mit `cargo test` und `cargo build --release` prüfen.

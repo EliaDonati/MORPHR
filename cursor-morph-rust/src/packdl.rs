@@ -1,10 +1,9 @@
 //! Cursor-Pakete aus dem GitHub-Ordner `CursorPacks` herunterladen.
 //!
 //! - Die Pakete stecken nicht im Installer, sondern liegen im Repository unter `CursorPacks/`.
-//! - Immer bekannt (eingebaut): „Fluids Blue“. Weitere ZIPs und **Unterordner** findet „Weitere
-//!   Pakete suchen“ über die GitHub-Ordnerliste (nur lesend, es werden keine Daten gesendet).
-//!   Ein Unterordner von `CursorPacks` erscheint in der App als Ordner; sein Inhalt wird erst beim
-//!   Öffnen geladen (eine Anfrage pro Ordner).
+//! - Immer bekannt (eingebaut): „Fluids Blue“. Weitere ZIPs und **Unterordner** findet die App beim
+//!   Öffnen des Tabs „Pakete“ über die GitHub-Ordnerliste (nur lesend, es werden keine Daten gesendet).
+//!   Ein Unterordner von `CursorPacks` erscheint in der App als Filter (eine Anfrage pro Ordner).
 //! - Geladen wird nur von `raw.githubusercontent.com/EliaDonati/MORPHR/` mit einem sicheren
 //!   Dateinamen (`*.zip`, nur Buchstaben, Ziffern, `.`, `_`, `-`). Der Download läuft über das in
 //!   Windows enthaltene `curl.exe` in einem Hintergrund-Thread.
@@ -15,6 +14,7 @@
 //!   Vorschaubilder daraus und löscht das ZIP sofort wieder (nur im Speicher, nichts bleibt liegen).
 //! - Reine `std`-Logik ohne egui (darum auf jedem System testbar, außer dem Download selbst).
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -200,11 +200,6 @@ pub fn join_rel(rel: &str, name: &str) -> String {
     }
 }
 
-/// Der Ordner eine Ebene höher (`""` bei der obersten Ebene).
-pub fn parent_rel(rel: &str) -> String {
-    rel.rsplit_once('/').map(|(parent, _)| parent.to_owned()).unwrap_or_default()
-}
-
 /// Letzter Teil eines Pfads, lesbar („Fluids_Blue“ → „Fluids Blue“).
 pub fn dir_display_name(name: &str) -> String {
     let text: String = name.chars().map(|c| if matches!(c, '_' | '-') { ' ' } else { c }).collect();
@@ -348,6 +343,69 @@ pub fn missing(groups: &[PackGroup], installed: &[String], wanted: u32) -> Vec<O
     groups.iter().filter(|g| !g.is_installed(installed)).map(|g| g.pick(wanted).clone()).collect()
 }
 
+/// Ein Eintrag im Download-Fenster: Paket plus der oberste Ordner, aus dem es stammt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogEntry {
+    /// Ordnername direkt unter `CursorPacks` (leer = liegt ohne Ordner dort). Dient als Filter.
+    pub folder: String,
+    pub group: PackGroup,
+}
+
+/// Alle bekannten Ordnerpfade, von oben nach unten (auch noch nicht geladene).
+fn known_dirs(listings: &HashMap<String, Listing>) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut i = 0;
+    while i < all.len() {
+        if let Some(listing) = listings.get(&all[i]) {
+            let children: Vec<String> = listing
+                .dirs
+                .iter()
+                .map(|d| join_rel(&all[i], &d.name))
+                .filter(|rel| is_safe_rel(rel))
+                .collect();
+            all.extend(children);
+        }
+        i += 1;
+    }
+    all
+}
+
+/// Oberster Ordner eines Pfads („Anime/Neu“ → „Anime“).
+pub fn top_folder(rel: &str) -> &str {
+    rel.split('/').next().unwrap_or("")
+}
+
+/// Nächster Ordner, der noch geladen werden muss. Der Ordner des gewählten Filters kommt zuerst,
+/// fehlgeschlagene werden nicht von selbst wiederholt.
+pub fn next_unloaded(listings: &HashMap<String, Listing>, failed: &HashSet<String>, filter: &str) -> Option<String> {
+    let open: Vec<String> = known_dirs(listings)
+        .into_iter()
+        .filter(|rel| !listings.contains_key(rel) && !failed.contains(rel))
+        .collect();
+    open.iter().find(|rel| top_folder(rel) == filter).or_else(|| open.first()).cloned()
+}
+
+/// Alle Pakete aus allen geladenen Ordnern, alphabetisch. Qualitäten werden je Ordner gebündelt.
+pub fn catalog(listings: &HashMap<String, Listing>) -> Vec<CatalogEntry> {
+    let mut out = Vec::new();
+    for rel in known_dirs(listings) {
+        let Some(listing) = listings.get(&rel) else { continue };
+        let folder = top_folder(&rel);
+        out.extend(group_packs(&listing.packs).into_iter().map(|group| CatalogEntry { folder: folder.to_owned(), group }));
+    }
+    // Der eingebaute Eintrag entfällt, wenn dieselbe Datei inzwischen in einem Ordner liegt.
+    let in_folders: HashSet<String> = out
+        .iter()
+        .filter(|e| !e.folder.is_empty())
+        .flat_map(|e| e.group.variants.iter().map(|v| v.file.to_lowercase()))
+        .collect();
+    out.retain(|e| {
+        !e.folder.is_empty() || !e.group.variants.iter().all(|v| in_folders.contains(&v.file.to_lowercase()))
+    });
+    out.sort_by_key(|e| e.group.name.to_lowercase());
+    out
+}
+
 /// Fragt die Ordnerliste von `rel` ab (leer = `CursorPacks`; blockiert, nur im Hintergrund aufrufen).
 /// Ein leerer Ordner ist kein Fehler; ein Fehler ist z. B. „Not Found“ oder das Anfragelimit.
 pub fn fetch_listing(current: &str, rel: &str) -> Result<Listing, String> {
@@ -441,6 +499,22 @@ pub fn matches_query(name: &str, query: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn catalog_collects_all_folders() {
+        use super::*;
+        let dir = |n: &str| OnlineDir { name: n.to_owned(), display: n.to_owned() };
+        let mut listings = HashMap::from([(String::new(), Listing { packs: builtin(), dirs: vec![dir("Anime")] })]);
+        let mut failed = HashSet::new();
+        assert_eq!(next_unloaded(&listings, &failed, ""), Some("Anime".to_owned()));
+        failed.insert("Anime".to_owned());
+        assert_eq!(next_unloaded(&listings, &failed, ""), None);
+        // Dieselbe Datei liegt jetzt im Ordner: nur noch ein Eintrag, mit Ordner.
+        listings.insert("Anime".to_owned(), Listing { packs: builtin(), dirs: Vec::new() });
+        let all = catalog(&listings);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].folder, "Anime");
+    }
+
+    #[test]
     fn query_matches_words_in_any_order() {
         use super::matches_query;
         assert!(matches_query("Fluids Blue", ""));
@@ -517,8 +591,6 @@ mod tests {
         assert!(!is_safe_rel("A//B") && !is_safe_rel("../x") && !is_safe_rel("A/B/C/D/E"));
         assert_eq!(join_rel("", "A"), "A");
         assert_eq!(join_rel("A", "B"), "A/B");
-        assert_eq!(parent_rel("A/B"), "A");
-        assert_eq!(parent_rel("A"), "");
         assert_eq!(listing_url(""), LISTING_URL);
         assert_eq!(listing_url("Anime Packs/Größe"), format!("{LISTING_URL}/Anime%20Packs/Gr%C3%B6%C3%9Fe"));
     }

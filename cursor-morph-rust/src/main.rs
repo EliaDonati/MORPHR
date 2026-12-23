@@ -964,6 +964,37 @@ struct PackThumbTex {
     label: String,
 }
 
+/// Die Animation eines Cursors für die Hover-Vorschau.
+struct PackAnimTex {
+    frames: Vec<TextureHandle>,
+    /// Abspielschritte: (Index in `frames`, Ende des Schritts in Sekunden seit Beginn).
+    steps: Vec<(usize, f32)>,
+}
+
+impl PackAnimTex {
+    /// Bild zur Zeit `time` und wie lange es noch stehen bleibt (`None` = Standbild).
+    fn at(&self, time: f32) -> Option<(&TextureHandle, Option<f32>)> {
+        let total = self.steps.last()?.1;
+        if self.frames.len() < 2 || total <= 0.0 {
+            return Some((self.frames.get(self.steps[0].0)?, None));
+        }
+        let t = time.rem_euclid(total);
+        let &(index, end) = self.steps.iter().find(|(_, end)| *end > t).or(self.steps.last())?;
+        Some((self.frames.get(index)?, Some(end - t)))
+    }
+}
+
+/// Animationen des Pakets unter der Maus. Es bleibt immer nur eines im Speicher.
+struct PackAnim {
+    path: PathBuf,
+    /// Gleiche Reihenfolge wie die Vorschaubilder in `pack_thumbs`.
+    cursors: Vec<PackAnimTex>,
+    /// Liefert die Cursor nacheinander; wird er verworfen, hört der Lade-Thread auf.
+    receiver: Option<Receiver<(Vec<packs::Thumb>, Vec<(usize, f32)>)>>,
+    /// Zeitpunkt (egui), seit dem die Maus darüber ist; `None` = gerade nicht.
+    since: Option<f64>,
+}
+
 struct CursorApp {
     archive: Option<ZipArchive<File>>,
     zip_path: Option<PathBuf>,
@@ -1077,6 +1108,7 @@ struct CursorApp {
     pack_thumbs: HashMap<PathBuf, Vec<PackThumbTex>>,
     /// Paket, über dessen Kachel die Maus im letzten Bild war (die Vorschau zeigt dann dieses).
     pack_hover: Option<PathBuf>,
+    pack_anim: Option<PackAnim>,
     /// Text im Suchfeld der Einstellungen (leer = normale Tab-Ansicht).
     settings_search: String,
     /// Eingabe, zu der `settings_results` berechnet wurde (so wird nur bei Änderung neu gesucht).
@@ -1085,10 +1117,14 @@ struct CursorApp {
     pack_thumb_rx: Option<Receiver<(PathBuf, Vec<packs::Thumb>)>>,
     pack_add: Option<(u32, Receiver<Vec<Result<PathBuf, String>>>)>,
     /// Inhalt der GitHub-Ordner unter `CursorPacks`. Schlüssel = Pfad relativ zu `CursorPacks`
-    /// (`""` = oberste Ebene, `"Spiele"` = Unterordner). Unterordner werden erst beim Öffnen geladen.
+    /// (`""` = oberste Ebene, `"Spiele"` = Unterordner). Die Ordner werden nacheinander geladen.
     pack_listings: HashMap<String, packdl::Listing>,
-    /// Ordner, der im Bereich „Pakete herunterladen“ gerade offen ist (`""` = oberste Ebene).
-    pack_nav: String,
+    /// Gewählter Filter im Bereich „Pakete herunterladen“: Ordnername, `""` = „Alle“.
+    pack_filter: String,
+    /// Wurde die oberste Ebene schon von GitHub gelesen? (Vorher gibt es nur den eingebauten Eintrag.)
+    pack_root_fetched: bool,
+    /// Ordner, deren Abfrage fehlschlug (erst „Aktualisieren“ versucht es erneut).
+    pack_failed: std::collections::HashSet<String>,
     /// Läuft gerade eine Ordnerabfrage? (Ordnerpfad, Antwort)
     pack_listing: Option<(String, Receiver<Result<packdl::Listing, String>>)>,
     /// „Alle installieren“: noch wartende Pakete und Zwischenstand.
@@ -1243,6 +1279,7 @@ impl Default for CursorApp {
             packs_loaded: false,
             pack_thumbs: HashMap::new(),
             pack_hover: None,
+            pack_anim: None,
             settings_search: String::new(),
             settings_search_done: String::new(),
             settings_results: settingsearch::Results::default(),
@@ -1252,7 +1289,9 @@ impl Default for CursorApp {
                 String::new(),
                 packdl::Listing { packs: packdl::builtin(), dirs: Vec::new() },
             )]),
-            pack_nav: String::new(),
+            pack_filter: String::new(),
+            pack_root_fetched: false,
+            pack_failed: std::collections::HashSet::new(),
             pack_listing: None,
             pack_queue: std::collections::VecDeque::new(),
             pack_queue_total: 0,
@@ -2770,6 +2809,55 @@ impl CursorApp {
         }
     }
 
+    /// Lädt die Animationen des Pakets unter der Maus im Hintergrund und gibt zurück, wie viele
+    /// Sekunden die Maus schon darüber ist.
+    fn update_pack_anim(&mut self, ctx: &egui::Context, path: &Path) -> f32 {
+        let now = ctx.input(|i| i.time);
+        if self.pack_anim.as_ref().is_none_or(|anim| anim.path != path) {
+            let (sender, receiver) = mpsc::channel();
+            let repaint = ctx.clone();
+            let job = path.to_path_buf();
+            std::thread::spawn(move || {
+                // Fehler sind unkritisch: dann bleiben die Standbilder stehen.
+                let _ = for_each_pack_cursor(&job, |_, bytes| {
+                    let Some((frames, steps)) = make_thumb_animation(bytes) else {
+                        return Some(false);
+                    };
+                    sender.send((frames, steps)).ok()?;
+                    repaint.request_repaint();
+                    Some(true)
+                });
+            });
+            self.pack_anim = Some(PackAnim {
+                path: path.to_path_buf(),
+                cursors: Vec::new(),
+                receiver: Some(receiver),
+                since: None,
+            });
+        }
+        let Some(anim) = self.pack_anim.as_mut() else {
+            return 0.0;
+        };
+        if let Some(receiver) = anim.receiver.as_ref() {
+            loop {
+                match receiver.try_recv() {
+                    Ok((frames, steps)) => {
+                        let prefix = format!("pack-anim-{}", anim.cursors.len());
+                        let frames =
+                            thumbs_to_textures(ctx, &prefix, &frames).into_iter().map(|t| t.texture).collect();
+                        anim.cursors.push(PackAnimTex { frames, steps });
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        anim.receiver = None;
+                        break;
+                    }
+                }
+            }
+        }
+        (now - *anim.since.get_or_insert(now)) as f32
+    }
+
     /// Anderes Paket aus der Bibliothek laden; läuft Live-Morph, wird es danach neu angewendet.
     fn switch_pack(&mut self, ctx: &egui::Context, path: PathBuf) {
         if self.zip_path.as_deref() == Some(path.as_path()) || self.zip_loader.is_some() {
@@ -2879,23 +2967,33 @@ impl CursorApp {
             repaint.request_repaint();
         });
         self.pack_listing = Some((rel, receiver));
-        self.pack_message = "Suche nach Paketen …".to_owned();
     }
 
-    /// Öffnet einen Ordner im Bereich „Pakete herunterladen“ (lädt ihn beim ersten Mal von GitHub).
-    fn open_pack_dir(&mut self, ctx: &egui::Context, rel: String) {
-        if !packdl::is_safe_rel(&rel) {
+    /// Lädt von selbst, was für die Filter noch fehlt: erst die oberste Ebene, dann jeden Ordner.
+    /// Immer nur eine Anfrage zugleich.
+    fn load_pack_catalog(&mut self, ctx: &egui::Context) {
+        if self.pack_listing.is_some() {
             return;
         }
-        let cached = self.pack_listings.contains_key(&rel);
-        if !cached && self.pack_listing.is_some() {
-            self.pack_message = "Bitte kurz warten, es wird noch gesucht …".to_owned();
-            return;
-        }
-        self.pack_nav = rel.clone();
-        if !cached {
+        let next = if self.pack_root_fetched {
+            packdl::next_unloaded(&self.pack_listings, &self.pack_failed, &self.pack_filter)
+        } else {
+            (!self.pack_failed.contains("")).then(String::new)
+        };
+        if let Some(rel) = next {
             self.start_pack_listing(ctx, rel);
         }
+    }
+
+    /// „Aktualisieren“: vergisst alle Ordnerlisten, danach werden sie neu geladen.
+    fn reset_pack_catalog(&mut self) {
+        if self.pack_listing.is_some() {
+            return;
+        }
+        self.pack_listings.retain(|rel, _| rel.is_empty());
+        self.pack_listings.insert(String::new(), packdl::Listing { packs: packdl::builtin(), dirs: Vec::new() });
+        self.pack_root_fetched = false;
+        self.pack_failed.clear();
     }
 
     /// „Alle installieren“: lädt die übergebenen Pakete nacheinander (nur eines gleichzeitig).
@@ -3078,25 +3176,21 @@ impl CursorApp {
                             // „Fluids Blue“ bleibt immer in der Liste, auch wenn GitHub es nicht nennt.
                             found.packs = packdl::merge(packdl::builtin(), found.packs);
                         }
-                        self.pack_message = match (found.packs.len(), found.dirs.len()) {
-                            (0, 0) => "Dieser Ordner ist leer.".to_owned(),
-                            (p, 0) => format!("{p} Paket(e) gefunden."),
-                            (0, d) => format!("{d} Ordner gefunden."),
-                            (p, d) => format!("{p} Paket(e) und {d} Ordner gefunden."),
-                        };
+                        if rel.is_empty() {
+                            self.pack_root_fetched = true;
+                            // Den gewählten Ordner gibt es nicht mehr: zurück zu „Alle“.
+                            if !found.dirs.iter().any(|d| d.name == self.pack_filter) {
+                                self.pack_filter.clear();
+                            }
+                        }
                         self.pack_listings.insert(rel, found);
                     }
                     Ok(Err(message)) => {
-                        // Ein Ordner, der sich nicht laden ließ, wird wieder verlassen.
-                        if self.pack_nav == rel && !self.pack_listings.contains_key(&rel) {
-                            self.pack_nav = packdl::parent_rel(&rel);
-                        }
+                        self.pack_failed.insert(rel);
                         self.pack_message = format!("Suche nicht möglich: {message}");
                     }
                     Err(_) => {
-                        if self.pack_nav == rel && !self.pack_listings.contains_key(&rel) {
-                            self.pack_nav = packdl::parent_rel(&rel);
-                        }
+                        self.pack_failed.insert(rel);
                         self.pack_message = "Die Suche wurde unerwartet beendet.".to_owned();
                     }
                 }
@@ -3191,6 +3285,7 @@ impl CursorApp {
             Err(message) => message,
         };
         self.pack_thumbs.remove(path);
+        self.pack_anim = None;
         if self.pack_hover.as_deref() == Some(path) {
             self.pack_hover = None;
         }
@@ -3210,6 +3305,7 @@ impl CursorApp {
             "Paket konnte nicht entfernt werden.".to_owned()
         };
         self.pack_thumbs.remove(path);
+        self.pack_anim = None;
         if self.pack_hover.as_deref() == Some(path) {
             self.pack_hover = None;
         }
@@ -5155,10 +5251,14 @@ fn load_or_make_thumbs(path: &Path) -> Result<Vec<packs::Thumb>, String> {
     Ok(thumbs)
 }
 
-/// Alle Cursorbilder eines Pakets verkleinern (je das erste Bild der Animation).
-/// Reihenfolge: nummerierte Cursor nach Nummer (01 Zeiger, 02 Hand, …), danach alle übrigen
-/// Dateien in ZIP-Reihenfolge. Die Kachel zeigt davon nur die ersten zwei.
-fn make_thumbs(path: &Path) -> Result<Vec<packs::Thumb>, String> {
+/// Geht die Cursordateien eines Pakets in der Reihenfolge der Vorschau durch: nummerierte Cursor
+/// nach Nummer (01 Zeiger, 02 Hand, …), danach alle übrigen Dateien in ZIP-Reihenfolge.
+/// `visit` bekommt Dateiname und Inhalt und antwortet `Some(true)` (gezeigt), `Some(false)`
+/// (übersprungen) oder `None` (abbrechen). Nach `MAX_THUMBS` gezeigten Cursorn ist Schluss.
+fn for_each_pack_cursor(
+    path: &Path,
+    mut visit: impl FnMut(&str, &[u8]) -> Option<bool>,
+) -> Result<(), String> {
     let (mut archive, entries) = read_zip(path)?;
     let mut order: Vec<&CursorEntry> = entries.iter().collect();
     // `sort_by_key` ist stabil: Dateien ohne Nummer behalten ihre ZIP-Reihenfolge.
@@ -5168,9 +5268,9 @@ fn make_thumbs(path: &Path) -> Result<Vec<packs::Thumb>, String> {
             .and_then(|role| CURSOR_ROLES.iter().position(|r| *r == role))
             .unwrap_or(usize::MAX)
     });
-    let mut thumbs = Vec::new();
+    let mut shown = 0;
     for entry in order {
-        if thumbs.len() >= packs::MAX_THUMBS {
+        if shown >= packs::MAX_THUMBS {
             break;
         }
         let mut file = archive.by_index(entry.zip_index).map_err(|e| e.to_string())?;
@@ -5181,18 +5281,61 @@ fn make_thumbs(path: &Path) -> Result<Vec<packs::Thumb>, String> {
         if file.read_to_end(&mut bytes).is_err() {
             continue;
         }
-        if let Some(raw) = first_frame_raw(&bytes) {
-            if let Some(mut thumb) = packs::fit_thumb(&raw.rgba, raw.width, raw.height) {
-                thumb.label = packs::thumb_label(&entry.name);
-                thumbs.push(thumb);
-            }
+        match visit(&entry.name, &bytes) {
+            Some(true) => shown += 1,
+            Some(false) => {}
+            None => break,
         }
     }
+    Ok(())
+}
+
+/// Alle Cursorbilder eines Pakets verkleinern (je das erste Bild der Animation).
+/// Die Kachel zeigt davon nur die ersten zwei.
+fn make_thumbs(path: &Path) -> Result<Vec<packs::Thumb>, String> {
+    let mut thumbs = Vec::new();
+    for_each_pack_cursor(path, |name, bytes| {
+        let thumb = first_frame_raw(bytes)
+            .and_then(|raw| packs::fit_thumb(&raw.rgba, raw.width, raw.height));
+        let Some(mut thumb) = thumb else {
+            return Some(false);
+        };
+        thumb.label = packs::thumb_label(name);
+        thumbs.push(thumb);
+        Some(true)
+    })?;
     if thumbs.is_empty() {
         Err("Keine Vorschau möglich".to_owned())
     } else {
         Ok(thumbs)
     }
+}
+
+/// Alle Bilder eines Cursors in Vorschaugröße samt Zeitplan (Ende je Schritt in Sekunden).
+/// `None` in denselben Fällen, in denen `make_thumbs` die Datei auslässt: So passen die
+/// Animationen Platz für Platz zu den Standbildern.
+fn make_thumb_animation(data: &[u8]) -> Option<(Vec<packs::Thumb>, Vec<(usize, f32)>)> {
+    // Reicht für 64-px-Vorschauen und ist viel schneller als die größte Fassung.
+    const WANTED: usize = 128;
+    let animation = cursorfmt::animation(data, WANTED, packs::MAX_ANIM_STEPS)?;
+    let first = animation.frames.first()?;
+    packs::fit_thumb(&first.rgba, first.width, first.height)?;
+    let sources: Vec<packs::AnimSource> = animation
+        .frames
+        .iter()
+        .map(|f| (f.rgba.as_slice(), f.width, f.height, f.hot_x, f.hot_y))
+        .collect();
+    let frames = packs::fit_thumbs(&sources)?;
+    let mut end = 0.0;
+    let steps = animation
+        .steps
+        .iter()
+        .map(|&(index, jiffies)| {
+            end += jiffies as f32 / 60.0;
+            (index, end)
+        })
+        .collect();
+    Some((frames, steps))
 }
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";

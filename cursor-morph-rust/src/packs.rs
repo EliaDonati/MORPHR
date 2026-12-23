@@ -15,6 +15,8 @@ pub const THUMB: usize = 64;
 /// Wie viele Cursor pro Paket höchstens in der Vorschau gezeigt werden.
 /// Die kleine Kachel zeigt davon nur die ersten zwei (Zeiger und Hand).
 pub const MAX_THUMBS: usize = 32;
+/// Höchstens so viele Schritte je Cursor in der Hover-Animation (begrenzt den Speicher).
+pub const MAX_ANIM_STEPS: usize = 90;
 /// Längste Beschriftung eines Vorschaubilds in Bytes.
 pub const MAX_LABEL: usize = 40;
 /// Obergrenze für einen einzelnen Cursor, der für die Vorschau gelesen wird.
@@ -339,10 +341,9 @@ fn clean_orphans_in(dir: &Path) -> usize {
     removed
 }
 
-/// Schneidet den sichtbaren Teil aus und verkleinert ihn (Mittelung über die Quellpixel) so,
-/// dass er in `THUMB`×`THUMB` passt. Kleine Cursor werden höchstens verdoppelt.
-/// `None`, wenn das Bild leer (ganz durchsichtig) ist oder die Größe nicht zu den Daten passt.
-pub fn fit_thumb(src: &[u8], w: usize, h: usize) -> Option<Thumb> {
+/// Sichtbarer Bereich `(x0, y0, x1, y1)`. `None`, wenn das Bild leer (ganz durchsichtig) ist
+/// oder die Größe nicht zu den Daten passt.
+fn visible_box(src: &[u8], w: usize, h: usize) -> Option<(usize, usize, usize, usize)> {
     if w == 0 || h == 0 || src.len() != w.checked_mul(h)?.checked_mul(4)? {
         return None;
     }
@@ -357,9 +358,66 @@ pub fn fit_thumb(src: &[u8], w: usize, h: usize) -> Option<Thumb> {
             }
         }
     }
-    if x1 <= x0 || y1 <= y0 {
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
+
+/// Schneidet den sichtbaren Teil aus und verkleinert ihn (Mittelung über die Quellpixel) so,
+/// dass er in `THUMB`×`THUMB` passt. Kleine Cursor werden höchstens verdoppelt.
+/// `None`, wenn das Bild leer (ganz durchsichtig) ist oder die Größe nicht zu den Daten passt.
+pub fn fit_thumb(src: &[u8], w: usize, h: usize) -> Option<Thumb> {
+    let area = visible_box(src, w, h)?;
+    Some(scale_area(src, w, area))
+}
+
+/// Ein Einzelbild einer Animation: RGBA, Breite, Höhe und Klickpunkt.
+pub type AnimSource<'a> = (&'a [u8], usize, usize, usize, usize);
+
+/// Wie `fit_thumb`, aber für alle Bilder einer Animation mit **gemeinsamem** Ausschnitt (am
+/// Klickpunkt ausgerichtet). Einzeln zugeschnitten würde der Cursor beim Abspielen zittern und
+/// seine Größe wechseln. `None`, wenn alle Bilder leer sind.
+pub fn fit_thumbs(frames: &[AnimSource]) -> Option<Vec<Thumb>> {
+    // Gemeinsamer sichtbarer Bereich, relativ zum Klickpunkt.
+    let (mut left, mut top, mut right, mut bottom) = (isize::MAX, isize::MAX, isize::MIN, isize::MIN);
+    for &(rgba, w, h, hot_x, hot_y) in frames {
+        if let Some((x0, y0, x1, y1)) = visible_box(rgba, w, h) {
+            let (hx, hy) = (hot_x.min(w) as isize, hot_y.min(h) as isize);
+            left = left.min(x0 as isize - hx);
+            top = top.min(y0 as isize - hy);
+            right = right.max(x1 as isize - hx);
+            bottom = bottom.max(y1 as isize - hy);
+        }
+    }
+    if right <= left || bottom <= top {
         return None;
     }
+    let (cw, ch) = ((right - left) as usize, (bottom - top) as usize);
+    let out = frames
+        .iter()
+        .map(|&(rgba, w, h, hot_x, hot_y)| {
+            let mut canvas = vec![0u8; cw * ch * 4];
+            if rgba.len() == w * h * 4 {
+                let dx = -(hot_x.min(w) as isize) - left;
+                let dy = -(hot_y.min(h) as isize) - top;
+                for y in 0..h {
+                    for x in 0..w {
+                        let (tx, ty) = (x as isize + dx, y as isize + dy);
+                        if tx >= 0 && ty >= 0 && (tx as usize) < cw && (ty as usize) < ch {
+                            let from = (y * w + x) * 4;
+                            let to = (ty as usize * cw + tx as usize) * 4;
+                            canvas[to..to + 4].copy_from_slice(&rgba[from..from + 4]);
+                        }
+                    }
+                }
+            }
+            scale_area(&canvas, cw, (0, 0, cw, ch))
+        })
+        .collect();
+    Some(out)
+}
+
+/// Verkleinert den Bereich `area` des Bilds (Breite `w`) auf Vorschaugröße.
+fn scale_area(src: &[u8], w: usize, area: (usize, usize, usize, usize)) -> Thumb {
+    let (x0, y0, x1, y1) = area;
     let (cw, ch) = (x1 - x0, y1 - y0);
     let scale = (THUMB as f32 / cw as f32).min(THUMB as f32 / ch as f32).min(2.0);
     let ow = ((cw as f32 * scale).round() as usize).clamp(1, THUMB);
@@ -392,7 +450,7 @@ pub fn fit_thumb(src: &[u8], w: usize, h: usize) -> Option<Thumb> {
             }
         }
     }
-    Some(Thumb { w: ow, h: oh, rgba: out, label: String::new() })
+    Thumb { w: ow, h: oh, rgba: out, label: String::new() }
 }
 
 /// Vorschau-Datei schreiben. `zip_len` ist die Länge des ZIPs (erkennt ein geändertes Paket).
@@ -556,6 +614,24 @@ mod tests {
         assert!(fit_thumb(&vec![0u8; 16 * 16 * 4], 16, 16).is_none());
         assert!(fit_thumb(&[1, 2, 3], 2, 2).is_none());
         assert!(fit_thumb(&[], 0, 0).is_none());
+    }
+
+    #[test]
+    fn animation_frames_share_one_crop() {
+        // Ein Punkt, der von links nach rechts wandert: beide Bilder gleich groß, Punkt versetzt.
+        let dot = |x: usize| {
+            let mut img = vec![0u8; 8 * 8 * 4];
+            img[(2 * 8 + x) * 4..(2 * 8 + x) * 4 + 4].copy_from_slice(&[255, 0, 0, 255]);
+            img
+        };
+        let (a, b) = (dot(1), dot(4));
+        let out = fit_thumbs(&[(&a, 8, 8, 0, 0), (&b, 8, 8, 0, 0)]).unwrap();
+        assert_eq!((out[0].w, out[0].h), (out[1].w, out[1].h));
+        assert_eq!((out[0].w, out[0].h), (8, 2));
+        assert_eq!(out[0].rgba[3], 255);
+        assert_eq!(out[1].rgba[3], 0);
+        let empty = vec![0u8; 8 * 8 * 4];
+        assert!(fit_thumbs(&[(&empty, 8, 8, 0, 0)]).is_none());
     }
 
     #[test]

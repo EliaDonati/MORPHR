@@ -651,6 +651,46 @@ pub fn first_frame(data: &[u8]) -> Option<RawFrame> {
     decode_still(data, usize::MAX).ok().map(|d| d.frame)
 }
 
+/// Eine Animation für die Vorschau: die Bilder und wann welches wie lange gezeigt wird.
+pub struct Animation {
+    pub frames: Vec<RawFrame>,
+    /// Abspielschritte: (Index in `frames`, Dauer in Jiffies = 1/60 s).
+    pub steps: Vec<(usize, u32)>,
+}
+
+/// Alle Bilder einer Cursordatei für die Vorschau. Standbilder ergeben genau ein Bild.
+/// Lange Animationen werden auf höchstens `max_steps` Schritte ausgedünnt (Gesamtdauer bleibt).
+/// `None`, wenn schon das erste Bild nicht lesbar ist (wie bei `first_frame`).
+pub fn animation(data: &[u8], wanted: usize, max_steps: usize) -> Option<Animation> {
+    if !is_ani(data) {
+        let frame = decode_still(data, wanted).ok()?.frame;
+        return Some(Animation { frames: vec![frame], steps: vec![(0, 60)] });
+    }
+    let layout = parse_ani_layout(data).ok()?;
+    let chunk = layout.steps.len().div_ceil(max_steps.max(1)).max(1);
+    let mut frames = Vec::new();
+    // Je Bild der Datei: `None` = noch nicht gelesen, `Some(None)` = nicht lesbar.
+    let mut decoded: Vec<Option<Option<usize>>> = vec![None; layout.icons.len()];
+    let mut steps: Vec<(usize, u32)> = Vec::new();
+    for (icons, jiffies) in layout.steps.chunks(chunk).zip(layout.jiffies.chunks(chunk)) {
+        let icon = icons[0];
+        let duration = jiffies.iter().fold(0u32, |sum, j| sum.saturating_add(*j));
+        let slot = *decoded[icon].get_or_insert_with(|| {
+            decode_icon(layout.icons[icon], wanted).ok().map(|d| {
+                frames.push(d.frame);
+                frames.len() - 1
+            })
+        });
+        match (slot, steps.last_mut()) {
+            (Some(index), _) => steps.push((index, duration)),
+            // Ein kaputtes Bild verlängert das vorherige.
+            (None, Some(last)) => last.1 = last.1.saturating_add(duration),
+            (None, None) => return None,
+        }
+    }
+    Some(Animation { frames, steps })
+}
+
 // ───────────────────────────── Schreiben ─────────────────────────────
 
 /// Verkleinert ein Bild (Flächenmittel), wenn es größer als `max` ist.
@@ -955,6 +995,17 @@ mod tests {
         chunk(b"IDAT", &idat);
         chunk(b"IEND", &[]);
         out
+    }
+
+    #[test]
+    fn animation_thins_long_cursors_but_keeps_duration() {
+        let frame = |v: u8| RawFrame { width: 4, height: 4, hot_x: 0, hot_y: 0, rgba: vec![v; 64] };
+        let data = build_ani(&[frame(255), frame(200), frame(150), frame(100)], &[3, 6, 3, 6]);
+        let all = animation(&data, 128, 90).unwrap();
+        assert_eq!(all.steps, vec![(0, 3), (1, 6), (2, 3), (3, 6)]);
+        let thin = animation(&data, 128, 2).unwrap();
+        assert_eq!(thin.frames.len(), 2);
+        assert_eq!(thin.steps, vec![(0, 9), (1, 9)]);
     }
 
     #[test]

@@ -637,6 +637,8 @@ struct OnlineRow {
     /// Schlüssel für die gemerkte Qualität (Name in Kleinbuchstaben).
     key: String,
     strip: PreviewStrip,
+    /// Ordnername für die Karte (nur in der Ansicht „Alle“).
+    folder: Option<String>,
 }
 
 /// Was die Vorschau neben einem Online-Paket gerade zeigt.
@@ -748,7 +750,15 @@ fn pack_preview_height(width: f32, count: usize) -> f32 {
 /// steht ein Hinweis darin. Würde der Platz je nach Zustand wechseln, schöbe die Vorschau die
 /// Paket-Kacheln unter der Maus weg und verschwände sofort wieder.
 /// `thumbs`: `None` = wird noch geladen, leer = keine Vorschau möglich.
-fn pack_preview_grid(ui: &mut egui::Ui, thumbs: Option<&Vec<PackThumbTex>>, shown: bool, height: f32) {
+/// `anim`: Animationen und Sekunden seit dem Darüberfahren; ohne sie stehen die Cursor still.
+/// Rückgabe: Sekunden bis zum nächsten Bildwechsel (`None` = nichts bewegt sich).
+fn pack_preview_grid(
+    ui: &mut egui::Ui,
+    thumbs: Option<&Vec<PackThumbTex>>,
+    anim: Option<(&[PackAnimTex], f32)>,
+    shown: bool,
+    height: f32,
+) -> Option<f32> {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -770,9 +780,10 @@ fn pack_preview_grid(ui: &mut egui::Ui, thumbs: Option<&Vec<PackThumbTex>>, show
                 egui::FontId::proportional(14.0),
                 MUTED,
             );
-            return;
+            return None;
         }
     };
+    let mut next_change: Option<f32> = None;
     let columns = pack_preview_columns(width);
     let rows = (((height + PREVIEW_GAP) / (PREVIEW_CELL + PREVIEW_GAP)).floor() as usize).max(1);
     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
@@ -786,13 +797,22 @@ fn pack_preview_grid(ui: &mut egui::Ui, thumbs: Option<&Vec<PackThumbTex>>, show
         let cell = egui::Rect::from_min_size(origin, egui::vec2(PREVIEW_CELL, PREVIEW_CELL));
         painter.rect_filled(cell, 10.0, STAGE);
         // Bild in einen IMG×IMG-Kasten einpassen (kleine Cursor bleiben klein, nie vergrößert).
-        let size = thumb.texture.size_vec2();
+        let mut texture = &thumb.texture;
+        if let Some((cursors, time)) = anim {
+            if let Some((frame, wait)) = cursors.get(index).and_then(|cursor| cursor.at(time)) {
+                texture = frame;
+                if let Some(wait) = wait {
+                    next_change = Some(next_change.map_or(wait, |best| best.min(wait)));
+                }
+            }
+        }
+        let size = texture.size_vec2();
         let scale = (PREVIEW_IMG / size.x.max(1.0)).min(PREVIEW_IMG / size.y.max(1.0)).min(1.0);
         let area = egui::Rect::from_center_size(
             egui::pos2(cell.center().x, cell.top() + 8.0 + PREVIEW_IMG * 0.5),
             size * scale,
         );
-        painter.image(thumb.texture.id(), area, uv, Color32::WHITE);
+        painter.image(texture.id(), area, uv, Color32::WHITE);
         if !thumb.label.is_empty() {
             let text = fit_text(ui, &thumb.label, 11.5, PREVIEW_CELL - 10.0);
             painter.text(
@@ -806,6 +826,7 @@ fn pack_preview_grid(ui: &mut egui::Ui, thumbs: Option<&Vec<PackThumbTex>>, show
             let _ = ui.interact(cell, id, egui::Sense::hover()).on_hover_text(&thumb.label);
         }
     }
+    next_change
 }
 
 /// Button über die volle Breite.
@@ -1686,6 +1707,22 @@ impl CursorApp {
             self.start_pack_thumbs(&ctx);
         }
         let target = self.pack_preview_target();
+        // Animiert wird nur, solange die Maus über einer Kachel ist.
+        let hovered = target
+            .as_ref()
+            .map(|(path, _, _)| path)
+            .filter(|path| self.tab == Tab::Packs && self.pack_hover.as_ref() == Some(*path));
+        let anim_time = match hovered {
+            Some(path) => Some(self.update_pack_anim(&ctx, path)),
+            None => {
+                if let Some(anim) = self.pack_anim.as_mut() {
+                    anim.since = None;
+                }
+                None
+            }
+        };
+        // Dasselbe Tempo wie beim Live-Morph.
+        let speed = self.anim_speed.max(0.05);
         let most = self
             .packs
             .iter()
@@ -1705,7 +1742,12 @@ impl CursorApp {
                 }
             });
             let thumbs = target.as_ref().and_then(|(path, _, _)| self.pack_thumbs.get(path));
-            pack_preview_grid(ui, thumbs, target.is_some(), height);
+            let anim = anim_time.and_then(|time| {
+                self.pack_anim.as_ref().map(|anim| (anim.cursors.as_slice(), time * speed))
+            });
+            if let Some(wait) = pack_preview_grid(ui, thumbs, anim, target.is_some(), height) {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f32((wait / speed).clamp(0.008, 1.0)));
+            }
         });
     }
 
@@ -2791,7 +2833,7 @@ impl CursorApp {
             title(ui, "Cursor-Pakete");
             hint(
                 ui,
-                "Jedes Paket ist ein ZIP mit Cursors (.ani, .cur, .ico, .png). MORPHR speichert eine Kopie (die Originale kannst du löschen) und merkt sich das gewählte Paket auch für den Autostart. Ein Klick auf eine Kachel wechselt das Paket; läuft Live-Morph, wird es mit den neuen Cursorn automatisch neu angewendet. Fährst du mit der Maus über eine Kachel, zeigt die Vorschau links die Cursor dieses Pakets.",
+                "Jedes Paket ist ein ZIP mit Cursors (.ani, .cur, .ico, .png). MORPHR speichert eine Kopie (die Originale kannst du löschen) und merkt sich das gewählte Paket auch für den Autostart. Ein Klick auf eine Kachel wechselt das Paket; läuft Live-Morph, wird es mit den neuen Cursorn automatisch neu angewendet. Fährst du mit der Maus über eine Kachel, zeigt die Vorschau links die Cursor dieses Pakets mit ihren Animationen.",
             );
             hint(
                 ui,
@@ -2961,29 +3003,37 @@ impl CursorApp {
         }
 
         // Pakete zum Herunterladen (liegen auf GitHub im Ordner CursorPacks, nicht im Installer).
+        self.load_pack_catalog(&ctx);
         let installed: Vec<String> = packs.iter().map(|p| p.name.clone()).collect();
-        let nav = self.pack_nav.clone();
-        let current = self.pack_listings.get(&nav).cloned();
-        let online: Vec<crate::packdl::OnlinePack> =
-            current.as_ref().map(|l| l.packs.clone()).unwrap_or_default();
-        let groups: Vec<crate::packdl::PackGroup> = crate::packdl::group_packs(&online)
+        let filter = self.pack_filter.clone();
+        let found: Vec<crate::packdl::CatalogEntry> = crate::packdl::catalog(&self.pack_listings)
             .into_iter()
-            .filter(|g| crate::packdl::matches_query(&g.name, &query))
+            .filter(|e| crate::packdl::matches_query(&e.group.name, &query))
             .collect();
-        let folders: Vec<crate::packdl::OnlineDir> = current
-            .as_ref()
-            .map(|l| l.dirs.clone())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|d| crate::packdl::matches_query(&d.display, &query))
-            .collect();
+        // Filter: „Alle“, danach je ein Chip pro Ordner auf GitHub.
+        let dirs: Vec<crate::packdl::OnlineDir> =
+            self.pack_listings.get("").map(|l| l.dirs.clone()).unwrap_or_default();
+        let mut filters: Vec<(String, String)> = vec![(String::new(), format!("Alle ({})", found.len()))];
+        for dir in &dirs {
+            let count = found.iter().filter(|e| e.folder == dir.name).count();
+            let text = if self.pack_listings.contains_key(&dir.name) {
+                format!("{} ({count})", dir.display)
+            } else {
+                dir.display.clone()
+            };
+            filters.push((dir.name.clone(), text));
+        }
+        let visible: Vec<crate::packdl::CatalogEntry> =
+            found.into_iter().filter(|e| filter.is_empty() || e.folder == filter).collect();
+        let groups: Vec<crate::packdl::PackGroup> = visible.iter().map(|e| e.group.clone()).collect();
         let wanted_quality = self.quality_pref;
         let missing = crate::packdl::missing(&groups, &installed, wanted_quality);
         // Vorschau noch nicht geladener Pakete im Hintergrund holen (immer nur eine zugleich).
         self.schedule_online_previews(&ctx, &groups, &installed);
-        let rows: Vec<OnlineRow> = groups
+        let rows: Vec<OnlineRow> = visible
             .iter()
-            .map(|group| {
+            .map(|entry| {
+                let group = &entry.group;
                 let key = group.name.to_lowercase();
                 let quality = self.pack_quality.get(&key).copied().unwrap_or(wanted_quality);
                 let chosen = group.pick(quality).clone();
@@ -3010,11 +3060,18 @@ impl CursorApp {
                     (_, Some(crate::OnlinePreview::Ready(_))) => PreviewStrip::Failed("Keine Cursor gefunden".to_owned()),
                     (_, None) => PreviewStrip::Ask(preview.url.clone(), preview.size),
                 };
+                // In der Ansicht „Alle“ zeigt jede Karte, aus welchem Ordner das Paket stammt.
+                let folder = if filter.is_empty() && !entry.folder.is_empty() {
+                    Some(crate::packdl::dir_display_name(&entry.folder))
+                } else {
+                    None
+                };
                 OnlineRow {
                     group: group.clone(),
                     chosen,
                     key,
                     strip,
+                    folder,
                 }
             })
             .collect();
@@ -3022,208 +3079,175 @@ impl CursorApp {
             let done = d.done.load(Ordering::Relaxed);
             (d.name.clone(), done, d.total)
         });
-        let loading: Option<String> = self.pack_listing.as_ref().map(|(rel, _)| rel.clone());
-        let searching = loading.is_some();
+        let searching = self.pack_listing.is_some();
+        let failed = !self.pack_failed.is_empty();
         let mut download: Option<crate::packdl::OnlinePack> = None;
         let mut pick_quality: Option<(String, u32)> = None;
         let mut ask_preview: Option<String> = None;
-        let mut search = false;
-        let mut open_dir: Option<String> = None;
-        let mut go_up = false;
+        let mut pick_filter: Option<String> = None;
+        let mut refresh = false;
         let mut install_all = false;
         group(ui, |ui| {
             title(ui, "Pakete herunterladen");
-            hint(
-                ui,
-                "Diese Pakete liegen auf GitHub und sind nicht im Installer enthalten. „Herunterladen“ lädt das ZIP, prüft es und legt es in deine Pakete. Danach wählst du es oben mit einem Klick auf die Kachel.",
-            );
-            ui.add_space(4.0);
-            if !nav.is_empty() {
-                ui.horizontal(|ui| {
-                    let width = text_width(ui, "Zurück", 15.0) + 28.0;
-                    if paint_button(ui, egui::vec2(width, 30.0), "Zurück", Look::Quiet, !searching).clicked() {
-                        go_up = true;
+            hint(ui, "Von GitHub laden und danach oben mit einem Klick auf die Kachel verwenden.");
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                for (name, text) in &filters {
+                    if chip(ui, text, *name == filter).clicked() {
+                        pick_filter = Some(name.clone());
                     }
-                    let shown = nav
-                        .split('/')
-                        .map(crate::packdl::dir_display_name)
-                        .collect::<Vec<_>>()
-                        .join(" / ");
-                    ui.label(RichText::new(format!("CursorPacks / {shown}")).color(TEXT_DIM));
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let status = if searching {
+                    "Pakete werden geladen …".to_owned()
+                } else if failed {
+                    "Nicht alles konnte geladen werden.".to_owned()
+                } else if rows.len() == 1 {
+                    "1 Paket".to_owned()
+                } else {
+                    format!("{} Pakete", rows.len())
+                };
+                ui.label(RichText::new(status).small().color(TEXT_DIM));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let width = text_width(ui, "Aktualisieren", 15.0) + 28.0;
+                    if paint_button(ui, egui::vec2(width, 30.0), "Aktualisieren", Look::Quiet, !searching)
+                        .on_hover_text("Liest die Ordner auf GitHub neu. Es werden keine Daten über dich gesendet.")
+                        .clicked()
+                    {
+                        refresh = true;
+                    }
+                    if missing.len() >= 2 {
+                        let label = format!("Alle installieren ({})", missing.len());
+                        let width = text_width(ui, &label, 15.0) + 28.0;
+                        if paint_button(ui, egui::vec2(width, 30.0), &label, Look::Primary, downloading.is_none())
+                            .on_hover_text("Lädt alle angezeigten, noch fehlenden Pakete nacheinander in der zuletzt gewählten Qualität.")
+                            .clicked()
+                        {
+                            install_all = true;
+                        }
+                    }
                 });
-                ui.add_space(4.0);
-            }
-            for dir in &folders {
-                let rel = crate::packdl::join_rel(&nav, &dir.name);
-                egui::Frame::new()
-                    .fill(SURFACE)
-                    .corner_radius(10.0)
-                    .inner_margin(10.0)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let (icon, _) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::hover());
-                            paint_folder_icon(ui.painter(), icon);
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&dir.display).strong().color(TEXT));
-                                ui.label(RichText::new("Ordner").small().color(TEXT_DIM));
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let width = text_width(ui, "Öffnen", 15.0) + 28.0;
-                                if paint_button(ui, egui::vec2(width, 32.0), "Öffnen", Look::Quiet, !searching)
+            });
+            ui.add_space(6.0);
+            // Karten in zwei Spalten, in schmalen Fenstern in einer.
+            let per_row = if ui.available_width() >= 540.0 { 2 } else { 1 };
+            for chunk in rows.chunks(per_row) {
+                // Karten einer Reihe gleich hoch: Platz für die Qualitätswahl, sobald eine sie hat.
+                let any_choice = chunk.iter().any(|r| r.group.has_choice());
+                ui.columns(per_row, |columns| {
+                    for (ui, row) in columns.iter_mut().zip(chunk) {
+                        let pack = &row.chosen;
+                        let have = crate::packdl::is_installed(pack, &installed);
+                        let this_busy =
+                            downloading.as_ref().is_some_and(|(name, _, _)| *name == pack.library_name());
+                        egui::Frame::new()
+                            .fill(SURFACE)
+                            .corner_radius(10.0)
+                            .inner_margin(10.0)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.vertical_centered(|ui| {
+                                    if let Some(url) = online_preview_strip(ui, &row.strip) {
+                                        ask_preview = Some(url);
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.add(
+                                        egui::Label::new(RichText::new(&row.group.name).strong().color(TEXT))
+                                            .truncate(),
+                                    );
+                                    let mut info: Vec<String> = Vec::new();
+                                    if let Some(folder) = &row.folder {
+                                        info.push(folder.clone());
+                                    }
+                                    if let Some(size) = pack.size {
+                                        info.push(format!("{:.1} MB", size as f32 / 1_048_576.0));
+                                    }
+                                    ui.add(
+                                        egui::Label::new(RichText::new(info.join(" · ")).small().color(TEXT_DIM))
+                                            .truncate(),
+                                    );
+                                });
+                                if row.group.has_choice() {
+                                    let options: Vec<(u32, String)> = row
+                                        .group
+                                        .variants
+                                        .iter()
+                                        .filter_map(|v| v.pixels.map(|p| (p, format!("{p} px"))))
+                                        .collect();
+                                    let used: f32 = options.iter().map(|(_, t)| text_width(ui, t, 14.0) + 28.0).sum();
+                                    let indent = ((ui.available_width() - used + 4.0) / 2.0).max(0.0);
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.add_space(indent);
+                                        for (pixels, text) in &options {
+                                            let quality = crate::packdl::quality_label(*pixels);
+                                            if chip(ui, text, pack.pixels == Some(*pixels)).on_hover_text(quality).clicked() {
+                                                pick_quality = Some((row.key.clone(), *pixels));
+                                            }
+                                        }
+                                    });
+                                } else if any_choice {
+                                    ui.allocate_exact_size(egui::vec2(1.0, 28.0), egui::Sense::hover());
+                                }
+                                ui.add_space(4.0);
+                                let size = egui::vec2(ui.available_width(), 32.0);
+                                if this_busy {
+                                    let (done, total) = downloading
+                                        .as_ref()
+                                        .map_or((0, None), |(_, done, total)| (*done, *total));
+                                    let fraction = match total {
+                                        Some(t) if t > 0 => (done as f32 / t as f32).clamp(0.0, 1.0),
+                                        _ => 0.0,
+                                    };
+                                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                    ui.painter().rect_filled(rect, 8.0, SURFACE_HI);
+                                    let mut filled = rect;
+                                    filled.set_width(rect.width() * fraction.max(0.03));
+                                    ui.painter().rect_filled(filled, 8.0, ACCENT.gamma_multiply(0.6));
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        format!("Lädt … {:.1} MB", done as f32 / 1_048_576.0),
+                                        egui::FontId::proportional(13.0),
+                                        TEXT,
+                                    );
+                                } else if have {
+                                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        "✓ In deinen Paketen",
+                                        egui::FontId::proportional(14.0),
+                                        MINT,
+                                    );
+                                } else if paint_button(ui, size, "Herunterladen", Look::Primary, downloading.is_none())
                                     .clicked()
                                 {
-                                    open_dir = Some(rel.clone());
+                                    download = Some(pack.clone());
                                 }
                             });
-                        });
-                    });
-                ui.add_space(4.0);
+                    }
+                });
+                ui.add_space(6.0);
             }
-            for row in &rows {
-                let pack = &row.chosen;
-                let have = crate::packdl::is_installed(pack, &installed);
-                let this_busy = downloading.as_ref().is_some_and(|(name, _, _)| *name == pack.library_name());
-                egui::Frame::new()
-                    .fill(SURFACE)
-                    .corner_radius(10.0)
-                    .inner_margin(10.0)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            // Vorschau des Cursors direkt neben dem Namen.
-                            if let Some(url) = online_preview_strip(ui, &row.strip) {
-                                ask_preview = Some(url);
-                            }
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&row.group.name).strong().color(TEXT));
-                                let mut info = String::new();
-                                if let Some(p) = pack.pixels {
-                                    info.push_str(&crate::packdl::quality_label(p));
-                                }
-                                if let Some(size) = pack.size {
-                                    if !info.is_empty() {
-                                        info.push_str(" · ");
-                                    }
-                                    info.push_str(&format!("{:.1} MB", size as f32 / 1_048_576.0));
-                                }
-                                if !info.is_empty() {
-                                    ui.label(RichText::new(info).small().color(TEXT_DIM));
-                                }
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if have {
-                                    ui.label(RichText::new("✓ In deinen Paketen").color(MINT));
-                                } else if this_busy {
-                                    ui.label(RichText::new("Lädt …").color(TEXT_DIM));
-                                } else {
-                                    let width = text_width(ui, "Herunterladen", 15.0) + 28.0;
-                                    if paint_button(
-                                        ui,
-                                        egui::vec2(width, 32.0),
-                                        "Herunterladen",
-                                        Look::Primary,
-                                        downloading.is_none(),
-                                    )
-                                    .clicked()
-                                    {
-                                        download = Some(pack.clone());
-                                    }
-                                }
-                            });
-                        });
-                        // Qualität wählen (nur wenn es mehrere gibt).
-                        if row.group.has_choice() {
-                            ui.add_space(4.0);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new("Qualität").small().color(TEXT_DIM));
-                                for variant in row.group.variants.iter().filter(|v| v.pixels.is_some()) {
-                                    let pixels = variant.pixels.unwrap_or(0);
-                                    let selected = variant.pixels == pack.pixels;
-                                    if chip(ui, &crate::packdl::quality_label(pixels), selected).clicked() {
-                                        pick_quality = Some((row.key.clone(), pixels));
-                                    }
-                                }
-                            });
-                        }
-                        if this_busy {
-                            if let Some((_, done, total)) = &downloading {
-                                let fraction = match total {
-                                    Some(t) if *t > 0 => (*done as f32 / *t as f32).clamp(0.0, 1.0),
-                                    _ => 0.0,
-                                };
-                                ui.add_space(4.0);
-                                let (rect, _) = ui.allocate_exact_size(
-                                    egui::vec2(ui.available_width(), 6.0),
-                                    egui::Sense::hover(),
-                                );
-                                ui.painter().rect_filled(rect, 3.0, SURFACE_HI);
-                                let mut filled = rect;
-                                filled.set_width(rect.width() * fraction.max(0.02));
-                                ui.painter().rect_filled(filled, 3.0, ACCENT);
-                                ui.label(
-                                    RichText::new(format!("{:.1} MB geladen", *done as f32 / 1_048_576.0))
-                                        .small()
-                                        .color(TEXT_DIM),
-                                );
-                            }
-                        }
-                    });
-                ui.add_space(4.0);
-            }
-            if rows.is_empty() && folders.is_empty() {
-                if loading.as_deref() == Some(nav.as_str()) {
-                    hint(ui, "Der Ordner wird geladen …");
-                } else if current.is_some() && !query.is_empty() {
-                    hint(ui, &format!("Keine Treffer für „{query}“ in dieser Ansicht. Die Suche durchsucht den geöffneten Ordner."));
-                } else if current.is_some() {
-                    hint(ui, "Dieser Ordner ist leer.");
+            if rows.is_empty() && !searching {
+                if !query.is_empty() {
+                    hint(ui, &format!("Keine Treffer für „{query}“. Probiere einen anderen Begriff oder den Filter „Alle“."));
                 } else {
-                    hint(ui, "Dieser Ordner wurde noch nicht geladen. Klicke auf „Aktualisieren“.");
+                    hint(ui, "Hier gibt es noch keine Pakete. Klicke auf „Aktualisieren“, um erneut zu suchen.");
                 }
             }
-            if missing.len() >= 2 {
-                let label = if rows.iter().any(|r| r.group.has_choice()) {
-                    format!("Alle installieren ({}) in {}", missing.len(), crate::packdl::quality_label(wanted_quality))
-                } else {
-                    format!("Alle installieren ({})", missing.len())
-                };
-                let width = text_width(ui, &label, 15.0) + 28.0;
-                if paint_button(ui, egui::vec2(width, 34.0), &label, Look::Primary, downloading.is_none())
-                    .clicked()
-                {
-                    install_all = true;
-                }
-                hint(
-                    ui,
-                    "Lädt alle Pakete dieser Ansicht nacheinander herunter, in der zuletzt gewählten Qualität (oder der nächstmöglichen). Schon vorhandene werden übersprungen.",
-                );
-                ui.add_space(4.0);
-            }
-            let label = if searching {
-                "Suche …"
-            } else if nav.is_empty() {
-                "Weitere Pakete suchen"
-            } else {
-                "Aktualisieren"
-            };
-            let width = text_width(ui, label, 15.0) + 28.0;
-            if paint_button(ui, egui::vec2(width, 32.0), label, Look::Quiet, !searching).clicked() {
-                search = true;
-            }
-            hint(
-                ui,
-                "Fragt die Dateiliste des GitHub-Ordners ab (Pakete und Ordner). Ein Ordner wird erst beim Öffnen geladen. Es werden keine Daten über dich gesendet.",
-            );
         });
-        if search {
-            self.start_pack_listing(&ctx, nav.clone());
+        if refresh {
+            self.reset_pack_catalog();
+            ctx.request_repaint();
         }
-        if go_up {
-            self.pack_nav = crate::packdl::parent_rel(&nav);
-        }
-        if let Some(rel) = open_dir {
-            self.open_pack_dir(&ctx, rel);
+        if let Some(name) = pick_filter {
+            self.pack_filter = name;
+            ctx.request_repaint();
         }
         if let Some((key, pixels)) = pick_quality {
             self.pack_quality.insert(key, pixels);
