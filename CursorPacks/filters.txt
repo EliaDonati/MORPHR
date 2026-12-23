@@ -1,0 +1,6 @@
+# Paket: Filter, Filter
+AbyssGlow: Leuchtend, Dunkel
+AetherAurora: Leuchtend
+BasicDark: Schlicht, Dunkel
+BasicLight: Schlicht, Hell
+Tannenbaum: Winter
