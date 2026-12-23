@@ -983,3 +983,9 @@ Der Eintrag für 0.29.5 fehlte in `intro.rs` (der Test `newest_entry_matches_car
 - Vorher startete MORPHR nach einem Update ohne Live-Morph. Jetzt: Sobald das Setup gestartet ist (`InstallState::Started` in `draw_update_banner`), schreibt MORPHR, falls Live-Morph lief, den Merkzettel `%LOCALAPPDATA%\MORPHR\resume-live.txt` (Unix-Sekunden, `write_resume_marker`) und beendet den Live-Morph wie bisher.
 - Beim nächsten Start liest `take_resume_marker` den Zettel und löscht ihn immer. Ist er höchstens 15 Minuten alt (`update::resume_marker_is_fresh`, getestet), wird `resume_live` gesetzt. Nach dem Laden des Pakets (`poll_zip_load`, nach `restore_selection`) startet `Deferred::Apply` den Live-Morph. Das Fenster bleibt dabei sichtbar (damit „Neu in MORPHR“ zu sehen ist). Beim unsichtbaren `--autostart`-Start wird der Zettel nur gelöscht (dort startet ohnehin alles).
 - Ohne Live-Morph vor dem Update gibt es keinen Zettel, also auch keinen Auto-Start. Nicht auf Windows getestet; Annahme: Das Setup startet MORPHR nach dem Update wieder (wie bisher in der Meldung angekündigt).
+
+### Suche im Tab „Pakete“ (Version 0.30.3)
+- Suchfeld ganz oben im Tab (`CursorApp::pack_search`, nicht gespeichert). Es filtert (1) die Kacheln deiner Bibliothek nach Name, (2) die Download-Liste (Gruppen und Ordner der **geöffneten** Ansicht). Jedes eingegebene Wort muss im Namen vorkommen, Groß-/Kleinschreibung und Reihenfolge egal (`packdl::matches_query`, getestet). Esc oder „×“ leert das Feld.
+- „Alle installieren“ und die Vorschau-Downloads beziehen sich nur auf die gefilterten Pakete (praktisch: suchen, dann „Alle installieren“).
+- Nicht gefunden: Pakete in anderen, noch nicht geöffneten Ordnern (die Ordnerliste wird erst beim Öffnen geladen). Dafür zeigt die App „Keine Treffer … in dieser Ansicht“.
+- Nicht auf Windows gebaut; Typprüfung unter Linux ohne neue Fehler.

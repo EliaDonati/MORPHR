@@ -12,6 +12,11 @@ pub struct Release {
 /// Neueste Version zuerst. Bei jeder neuen Version hier oben einen Eintrag ergänzen.
 pub const CHANGELOG: &[Release] = &[
     Release {
+        version: "0.30.3",
+        title: "Paket-Suche",
+        items: &["Neues Suchfeld im Tab „Pakete“: filtert deine Pakete und die Liste zum Herunterladen"],
+    },
+    Release {
         version: "0.30.2",
         title: "Vorschau bleibt stehen, Morph läuft nach Update weiter",
         items: &[
@@ -336,7 +341,7 @@ mod tests {
 
     #[test]
     fn releases_since_filters() {
-        let all = releases_since("0.0.0", "0.30.2");
+        let all = releases_since("0.0.0", "0.30.3");
         assert_eq!(all.len(), CHANGELOG.len());
         let few = releases_since("0.27.0", "0.30.1");
         assert_eq!(few.len(), 9);

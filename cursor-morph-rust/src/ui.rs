@@ -2711,6 +2711,38 @@ impl CursorApp {
         // Welche Kachel die Maus trifft, wissen wir erst beim Zeichnen: Bei Änderung wird am Ende
         // neu gezeichnet (ein Bild Verzögerung, nicht sichtbar).
         let mut hovered_now: Option<PathBuf> = None;
+
+        // Suchfeld: filtert die Pakete in deiner Bibliothek und die Liste zum Herunterladen.
+        let mut clear_search = false;
+        ui.horizontal(|ui| {
+            let clear_width = if self.pack_search.is_empty() { 0.0 } else { 36.0 };
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.pack_search)
+                    .hint_text("Pakete suchen …")
+                    .char_limit(60)
+                    .desired_width((ui.available_width() - clear_width - 8.0).max(80.0)),
+            );
+            if (response.has_focus() || response.lost_focus()) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                clear_search = true;
+            }
+            if !self.pack_search.is_empty()
+                && paint_button(ui, egui::vec2(30.0, 28.0), "×", Look::Quiet, true)
+                    .on_hover_text("Suche leeren")
+                    .clicked()
+            {
+                clear_search = true;
+            }
+        });
+        if clear_search {
+            self.pack_search.clear();
+        }
+        let query = self.pack_search.trim().to_owned();
+        ui.add_space(8.0);
+        let visible_packs: Vec<crate::packs::PackInfo> = packs
+            .iter()
+            .filter(|p| crate::packdl::matches_query(&p.name, &query))
+            .cloned()
+            .collect();
         group(ui, |ui| {
             title(ui, "Cursor-Pakete");
             hint(
@@ -2720,10 +2752,12 @@ impl CursorApp {
             ui.add_space(4.0);
             if packs.is_empty() {
                 hint(ui, "Noch keine Pakete gespeichert. Lade unten ein Paket herunter oder füge dein eigenes ZIP hinzu.");
+            } else if visible_packs.is_empty() {
+                hint(ui, &format!("Keine deiner Pakete passen zu „{query}“."));
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-                    for pack in &packs {
+                    for pack in &visible_packs {
                         let is_active = active.as_deref() == Some(pack.path.as_path());
                         let armed = self.pack_remove_armed.as_deref() == Some(pack.path.as_path());
                         let (clicked, remove_clicked, hovered) =
@@ -2761,9 +2795,17 @@ impl CursorApp {
         let current = self.pack_listings.get(&nav).cloned();
         let online: Vec<crate::packdl::OnlinePack> =
             current.as_ref().map(|l| l.packs.clone()).unwrap_or_default();
-        let groups = crate::packdl::group_packs(&online);
-        let folders: Vec<crate::packdl::OnlineDir> =
-            current.as_ref().map(|l| l.dirs.clone()).unwrap_or_default();
+        let groups: Vec<crate::packdl::PackGroup> = crate::packdl::group_packs(&online)
+            .into_iter()
+            .filter(|g| crate::packdl::matches_query(&g.name, &query))
+            .collect();
+        let folders: Vec<crate::packdl::OnlineDir> = current
+            .as_ref()
+            .map(|l| l.dirs.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| crate::packdl::matches_query(&d.display, &query))
+            .collect();
         let wanted_quality = self.quality_pref;
         let missing = crate::packdl::missing(&groups, &installed, wanted_quality);
         // Vorschau noch nicht geladener Pakete im Hintergrund holen (immer nur eine zugleich).
@@ -2961,6 +3003,8 @@ impl CursorApp {
             if rows.is_empty() && folders.is_empty() {
                 if loading.as_deref() == Some(nav.as_str()) {
                     hint(ui, "Der Ordner wird geladen …");
+                } else if current.is_some() && !query.is_empty() {
+                    hint(ui, &format!("Keine Treffer für „{query}“ in dieser Ansicht. Die Suche durchsucht den geöffneten Ordner."));
                 } else if current.is_some() {
                     hint(ui, "Dieser Ordner ist leer.");
                 } else {

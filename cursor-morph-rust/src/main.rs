@@ -1111,6 +1111,8 @@ struct CursorApp {
     quality_pref: u32,
     pack_message: String,
     pack_remove_armed: Option<PathBuf>,
+    /// Suchfeld im Tab „Pakete“ (filtert Bibliothek und Download-Liste).
+    pack_search: String,
     want_add_packs: bool,
     /// Beim Paketwechsel lief Live-Morph: nach dem Laden neu anwenden.
     reapply_live_after_zip: bool,
@@ -1256,6 +1258,7 @@ impl Default for CursorApp {
             quality_pref: packdl::DEFAULT_QUALITY,
             pack_message: String::new(),
             pack_remove_armed: None,
+            pack_search: String::new(),
             want_add_packs: false,
             reapply_live_after_zip: false,
             resume_live: false,

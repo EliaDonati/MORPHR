@@ -431,8 +431,27 @@ pub fn download(_: &str, _: &Path, _: u64, _: &Arc<AtomicU64>, _: &dyn Fn()) -> 
     Err("Pakete herunterladen geht nur unter Windows".to_owned())
 }
 
+/// Suchfeld im Tab „Pakete“: Jedes Wort der Eingabe muss im Namen vorkommen (Groß-/Kleinschreibung
+/// egal, Reihenfolge egal). Leere Eingabe passt auf alles.
+pub fn matches_query(name: &str, query: &str) -> bool {
+    let name = name.to_lowercase();
+    query.split_whitespace().all(|word| name.contains(&word.to_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn query_matches_words_in_any_order() {
+        use super::matches_query;
+        assert!(matches_query("Fluids Blue", ""));
+        assert!(matches_query("Fluids Blue", "  "));
+        assert!(matches_query("Fluids Blue", "blue"));
+        assert!(matches_query("Fluids Blue", "BLUE fluids"));
+        assert!(matches_query("Neon Ocean", "ocean ne"));
+        assert!(!matches_query("Fluids Blue", "red"));
+        assert!(!matches_query("Fluids Blue", "blue red"));
+    }
+
     use super::*;
 
     #[test]
