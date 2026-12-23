@@ -1292,7 +1292,7 @@ impl Default for CursorApp {
             pack_add: None,
             pack_listings: HashMap::from([(
                 String::new(),
-                packdl::Listing { packs: packdl::builtin(), dirs: Vec::new() },
+                packdl::Listing { packs: packdl::builtin(), dirs: Vec::new(), tags: Default::default() },
             )]),
             pack_filter: String::new(),
             pack_root_fetched: false,
@@ -2996,7 +2996,7 @@ impl CursorApp {
             return;
         }
         self.pack_listings.retain(|rel, _| rel.is_empty());
-        self.pack_listings.insert(String::new(), packdl::Listing { packs: packdl::builtin(), dirs: Vec::new() });
+        self.pack_listings.insert(String::new(), packdl::Listing { packs: packdl::builtin(), dirs: Vec::new(), tags: Default::default() });
         self.pack_root_fetched = false;
         self.pack_failed.clear();
     }
@@ -3184,7 +3184,7 @@ impl CursorApp {
                         if rel.is_empty() {
                             self.pack_root_fetched = true;
                             // Den gewählten Ordner gibt es nicht mehr: zurück zu „Alle“.
-                            if !found.dirs.iter().any(|d| d.name == self.pack_filter) {
+                            if !self.pack_filter.starts_with('#') && !found.dirs.iter().any(|d| d.name == self.pack_filter) {
                                 self.pack_filter.clear();
                             }
                         }

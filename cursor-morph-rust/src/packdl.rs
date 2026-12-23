@@ -142,6 +142,47 @@ pub struct OnlineDir {
 pub struct Listing {
     pub packs: Vec<OnlinePack>,
     pub dirs: Vec<OnlineDir>,
+    /// Zusätzliche Filter aus `CursorPacks/filters.txt` (nur in der obersten Ebene).
+    pub tags: Tags,
+}
+
+/// Paket-Schlüssel (siehe `tag_key`) → Filternamen.
+pub type Tags = HashMap<String, Vec<String>>;
+
+/// „CursorPackAbyssGlow.zip“, „AbyssGlow“ und „Abyss Glow“ → „abyssglow“.
+pub fn tag_key(name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    let stem = name.strip_suffix(".zip").unwrap_or(&name);
+    let stem = split_quality(stem).0;
+    let stem = stem.strip_prefix("cursorpack").unwrap_or(stem);
+    stem.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Liest `filters.txt`: pro Zeile `Paket: Filter, Filter`. Zeilen mit `#` sind Kommentare.
+pub fn parse_filters(text: &str) -> Tags {
+    let mut out = Tags::new();
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let Some((pack, list)) = line.split_once(':') else { continue };
+        let tags = out.entry(tag_key(pack)).or_default();
+        for tag in list.split(',').map(str::trim).filter(|t| !t.is_empty()) {
+            if !tags.iter().any(|t| t == tag) {
+                tags.push(tag.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// Gehört der Eintrag zum Filter? `""` = alle, `#Name` = Filter aus `filters.txt`, sonst Ordner.
+pub fn in_filter(entry: &CatalogEntry, tags: &Tags, filter: &str) -> bool {
+    if let Some(tag) = filter.strip_prefix('#') {
+        tags.get(&tag_key(&entry.group.name)).is_some_and(|list| list.iter().any(|t| t == tag))
+    } else {
+        filter.is_empty() || entry.folder == filter
+    }
 }
 
 /// Tiefste erlaubte Ordnerebene unterhalb von `CursorPacks`.
@@ -413,11 +454,18 @@ pub fn fetch_listing(current: &str, rel: &str) -> Result<Listing, String> {
         return Err("Unerwarteter Ordnername.".to_owned());
     }
     let body = crate::update::fetch(&listing_url(rel), &format!("MORPHR/{current}"))?;
-    let found = parse_listing(&body);
+    let mut found = parse_listing(&body);
     if found.packs.is_empty() && found.dirs.is_empty() {
         let message = body.lines().find(|l| l.contains("\"message\"")).unwrap_or("").trim();
         if !message.is_empty() {
             return Err(format!("GitHub antwortet: {}", message.trim_end_matches(',')));
+        }
+    }
+    // Fehlt die Datei oder schlägt die Abfrage fehl, gibt es nur die Ordner-Filter.
+    if rel.is_empty() {
+        let url = format!("{RAW_PREFIX}main/CursorPacks/filters.txt");
+        if let Ok(text) = crate::update::fetch(&url, &format!("MORPHR/{current}")) {
+            found.tags = parse_filters(&text);
         }
     }
     Ok(found)
@@ -502,13 +550,13 @@ mod tests {
     fn catalog_collects_all_folders() {
         use super::*;
         let dir = |n: &str| OnlineDir { name: n.to_owned(), display: n.to_owned() };
-        let mut listings = HashMap::from([(String::new(), Listing { packs: builtin(), dirs: vec![dir("Anime")] })]);
+        let mut listings = HashMap::from([(String::new(), Listing { packs: builtin(), dirs: vec![dir("Anime")], ..Default::default() })]);
         let mut failed = HashSet::new();
         assert_eq!(next_unloaded(&listings, &failed, ""), Some("Anime".to_owned()));
         failed.insert("Anime".to_owned());
         assert_eq!(next_unloaded(&listings, &failed, ""), None);
         // Dieselbe Datei liegt jetzt im Ordner: nur noch ein Eintrag, mit Ordner.
-        listings.insert("Anime".to_owned(), Listing { packs: builtin(), dirs: Vec::new() });
+        listings.insert("Anime".to_owned(), Listing { packs: builtin(), dirs: Vec::new(), ..Default::default() });
         let all = catalog(&listings);
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].folder, "Anime");

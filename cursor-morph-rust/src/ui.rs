@@ -3023,7 +3023,7 @@ impl CursorApp {
             .into_iter()
             .filter(|e| crate::packdl::matches_query(&e.group.name, &query))
             .collect();
-        // Filter: „Alle“, danach je ein Chip pro Ordner auf GitHub.
+        // Filter: „Alle“, je ein Chip pro Ordner auf GitHub, dann die aus filters.txt.
         let dirs: Vec<crate::packdl::OnlineDir> =
             self.pack_listings.get("").map(|l| l.dirs.clone()).unwrap_or_default();
         let mut filters: Vec<(String, String)> = vec![(String::new(), format!("Alle ({})", found.len()))];
@@ -3036,8 +3036,20 @@ impl CursorApp {
             };
             filters.push((dir.name.clone(), text));
         }
+        let tags = self.pack_listings.get("").map(|l| l.tags.clone()).unwrap_or_default();
+        // Nur Filter zeigen, zu denen es wirklich ein Paket gibt.
+        let names: std::collections::BTreeSet<&String> = crate::packdl::catalog(&self.pack_listings)
+            .iter()
+            .filter_map(|e| tags.get(&crate::packdl::tag_key(&e.group.name)))
+            .flatten()
+            .collect();
+        for name in names {
+            let key = format!("#{name}");
+            let count = found.iter().filter(|e| crate::packdl::in_filter(e, &tags, &key)).count();
+            filters.push((key, format!("{name} ({count})")));
+        }
         let visible: Vec<crate::packdl::CatalogEntry> =
-            found.into_iter().filter(|e| filter.is_empty() || e.folder == filter).collect();
+            found.into_iter().filter(|e| crate::packdl::in_filter(e, &tags, &filter)).collect();
         let groups: Vec<crate::packdl::PackGroup> = visible.iter().map(|e| e.group.clone()).collect();
         let wanted_quality = self.quality_pref;
         let missing = crate::packdl::missing(&groups, &installed, wanted_quality);

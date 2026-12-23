@@ -12,6 +12,11 @@ pub struct Release {
 /// Neueste Version zuerst. Bei jeder neuen Version hier oben einen Eintrag ergänzen.
 pub const CHANGELOG: &[Release] = &[
     Release {
+        version: "0.31.2",
+        title: "Mehrere Filter pro Paket",
+        items: &["Ein Cursor-Paket zum Herunterladen kann jetzt in mehreren Filtern gleichzeitig erscheinen"],
+    },
+    Release {
         version: "0.31.0",
         title: "Animierte Paket-Vorschau",
         items: &["Fährst du im Tab „Pakete“ über ein Cursor-Paket, spielt die Vorschau die Animationen aller Cursor ab"],
@@ -350,7 +355,7 @@ mod tests {
 
     #[test]
     fn releases_since_filters() {
-        let all = releases_since("0.0.0", "0.31.0");
+        let all = releases_since("0.0.0", "0.31.2");
         assert_eq!(all.len(), CHANGELOG.len());
         let few = releases_since("0.27.0", "0.30.1");
         assert_eq!(few.len(), 9);
