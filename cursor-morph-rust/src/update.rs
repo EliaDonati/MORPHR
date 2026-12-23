@@ -634,9 +634,31 @@ fn launch_installer(path: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// Merkzettel „Live-Morph war vor dem Update an“: Inhalt = Unix-Sekunden des Setup-Starts.
+/// Nach dem Neustart gilt er nur, wenn er höchstens 15 Minuten alt ist (sonst ein Rest eines
+/// abgebrochenen Updates).
+pub fn resume_marker_is_fresh(content: &str, now_secs: u64) -> bool {
+    match content.trim().parse::<u64>() {
+        Ok(written) => written <= now_secs.saturating_add(60) && now_secs.saturating_sub(written) <= 15 * 60,
+        Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_marker_expires() {
+        assert!(resume_marker_is_fresh("1000", 1000));
+        assert!(resume_marker_is_fresh(" 1000\n", 1000 + 14 * 60));
+        assert!(!resume_marker_is_fresh("1000", 1000 + 16 * 60));
+        assert!(!resume_marker_is_fresh("", 1000));
+        assert!(!resume_marker_is_fresh("abc", 1000));
+        // Uhr minimal zurückgestellt: noch gültig; weit in der Zukunft: ungültig.
+        assert!(resume_marker_is_fresh("1030", 1000));
+        assert!(!resume_marker_is_fresh("9999999", 1000));
+    }
 
     #[test]
     fn versions_parse_and_compare() {

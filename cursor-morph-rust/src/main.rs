@@ -1114,6 +1114,8 @@ struct CursorApp {
     want_add_packs: bool,
     /// Beim Paketwechsel lief Live-Morph: nach dem Laden neu anwenden.
     reapply_live_after_zip: bool,
+    /// Nach einem Update: Live-Morph war vorher an und soll nach dem Laden des Pakets wieder starten.
+    resume_live: bool,
     /// Export/Import von Profilen (Dialoge laufen nach dem Zeichnen, wie beim ZIP-Dialog).
     want_import_profiles: bool,
     want_export_all_profiles: bool,
@@ -1256,6 +1258,7 @@ impl Default for CursorApp {
             pack_remove_armed: None,
             want_add_packs: false,
             reapply_live_after_zip: false,
+            resume_live: false,
             want_import_profiles: false,
             want_export_all_profiles: false,
             want_export_profile: None,
@@ -2585,6 +2588,10 @@ impl CursorApp {
         match received {
             Ok((path, Ok((archive, entries)))) if !entries.is_empty() => {
                 self.finish_zip_load(ctx, path, archive, entries);
+                if std::mem::take(&mut self.resume_live) && !self.live_enabled {
+                    // Nach einem Update lief der Live-Morph vorher: gleich wieder starten.
+                    self.request_deferred(Deferred::Apply);
+                }
                 if reapply_live && self.live_enabled {
                     // Live-Morph lief: mit den Cursorn des neuen Pakets neu anwenden.
                     self.stop_live();
@@ -4949,6 +4956,36 @@ fn read_process_memory() -> Option<(usize, usize)> {
     None
 }
 
+/// Merkzettel für „nach dem Update direkt weitermorphen“.
+fn resume_marker_path() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join("resume-live.txt"))
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Vor dem Update aufgerufen, wenn Live-Morph läuft.
+fn write_resume_marker() {
+    if let Some(path) = resume_marker_path() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, unix_now().to_string());
+    }
+}
+
+/// Beim Start: Merkzettel lesen und immer löschen. `true`, wenn er frisch ist.
+fn take_resume_marker() -> bool {
+    let Some(path) = resume_marker_path() else { return false };
+    let Ok(content) = std::fs::read_to_string(&path) else { return false };
+    let _ = std::fs::remove_file(&path);
+    update::resume_marker_is_fresh(&content, unix_now())
+}
+
 fn config_dir() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("MORPHR"))
 }
@@ -6404,6 +6441,7 @@ fn main() -> eframe::Result<()> {
             app.apply_config(&config);
             let first_run = config_dir().is_some_and(|dir| !dir.join("settings.ini").exists());
             app.intro = intro::startup_mode(&app.intro_seen, first_run, APP_VERSION);
+            app.resume_live = take_resume_marker();
             if app.update_check {
                 // Erst nach ein paar Sekunden, damit das Laden des Cursor-Packs nicht konkurriert.
                 let repaint = cc.egui_ctx.clone();
@@ -6420,6 +6458,7 @@ fn main() -> eframe::Result<()> {
                         app.restore_selection(&config);
                         app.preload_assets_sync();
                         app.apply_windows_cursors();
+                        app.resume_live = false;
                     }
                 } else {
                     // Sichtbarer Start: das Fenster erscheint sofort (mit Ladebildschirm), das

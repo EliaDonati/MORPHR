@@ -972,3 +972,14 @@ Der Eintrag für 0.29.5 fehlte in `intro.rs` (der Test `newest_entry_matches_car
 ### Prüfstand
 **Nicht kompiliert und nicht getestet** (kein Rust in der Sitzung). Syntax mit tree-sitter-rust geprüft. Zuerst `cargo test` und `cargo build --release`. **Auf Windows prüfen:** (1) Tab Cursor: links das Cursor-Raster des aktiven Pakets. (2) Tab Pakete: Maus über eine Kachel, Vorschau links wechselt, „unter der Maus“; Maus weg: wieder das aktive Paket. (3) Tab Effekte/Physik: Übergangs-Bühne und Von/Nach wie bisher. (4) Fenster schmaler als 900 px: Vorschau steht über den Tabs.
 
+
+## Vorschau bleibt stehen (Version 0.30.2)
+- Wunsch: Beim Scrollen im Tab „Pakete“ soll die Vorschau links sichtbar bleiben.
+- `ui.rs`, `CursorApp::ui`: Ab 900 px Breite steht der Kopf (`draw_page_top`: Update-Hinweis, Einführung, Kopfzeile) fest oben; darunter zwei Spalten mit **je einer eigenen `ScrollArea`** (`id_salt` „scroll-left“ / „scroll-right“, `auto_shrink([false, false])`). Schmaler als 900 px bleibt alles in einer gemeinsamen Spalte mit einer `ScrollArea` („scroll-page“).
+- Vorher scrollte eine einzige `ScrollArea` die ganze Seite, deshalb wanderte die Vorschau mit.
+- Nicht auf Windows gebaut. Auf Windows prüfen: (1) breites Fenster: rechts scrollen, Vorschau bleibt; (2) links scrollen (bei kleiner Fensterhöhe); (3) schmales Fenster (< 900 px): wie vorher; (4) Update-Banner/Einführung sind nicht mehr mit der Seite scrollbar (sie stehen im festen Kopf).
+
+### Nach dem Update weitermorphen (ebenfalls 0.30.2)
+- Vorher startete MORPHR nach einem Update ohne Live-Morph. Jetzt: Sobald das Setup gestartet ist (`InstallState::Started` in `draw_update_banner`), schreibt MORPHR, falls Live-Morph lief, den Merkzettel `%LOCALAPPDATA%\MORPHR\resume-live.txt` (Unix-Sekunden, `write_resume_marker`) und beendet den Live-Morph wie bisher.
+- Beim nächsten Start liest `take_resume_marker` den Zettel und löscht ihn immer. Ist er höchstens 15 Minuten alt (`update::resume_marker_is_fresh`, getestet), wird `resume_live` gesetzt. Nach dem Laden des Pakets (`poll_zip_load`, nach `restore_selection`) startet `Deferred::Apply` den Live-Morph. Das Fenster bleibt dabei sichtbar (damit „Neu in MORPHR“ zu sehen ist). Beim unsichtbaren `--autostart`-Start wird der Zettel nur gelöscht (dort startet ohnehin alles).
+- Ohne Live-Morph vor dem Update gibt es keinen Zettel, also auch keinen Auto-Start. Nicht auf Windows getestet; Annahme: Das Setup startet MORPHR nach dem Update wieder (wie bisher in der Meldung angekündigt).

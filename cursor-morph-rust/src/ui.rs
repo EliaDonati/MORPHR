@@ -1098,31 +1098,37 @@ impl eframe::App for CursorApp {
             }
             // Schneefall hinter dem Inhalt (Schalter: System → Schneefall).
             self.paint_snow(ui);
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    // Die Übergangs-Vorschau wird nur berechnet, solange sie sichtbar ist.
-                    if !self.live_enabled && self.morph_stage_visible() {
-                        self.ensure_pair_loaded();
-                        if self.pair_loader.is_none() {
-                            self.render(&ctx);
-                        }
-                    }
-                    self.draw_update_banner(ui);
-                    self.draw_intro(ui);
-                    self.draw_header(ui);
-                    ui.add_space(10.0);
-                    if ui.available_width() >= 900.0 {
-                        ui.columns(2, |columns| {
-                            self.draw_left(&mut columns[0], &fx);
-                            self.draw_right(&mut columns[1], &mut fx, &mut physics);
+            // Breites Fenster: Kopf fest oben, links und rechts scrollen getrennt, damit die Vorschau
+            // beim Scrollen der Einstellungen sichtbar bleibt. Schmales Fenster: alles in einer Spalte.
+            if ui.available_width() >= 900.0 {
+                self.draw_page_top(ui, &ctx);
+                ui.columns(2, |columns| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("scroll-left")
+                        .auto_shrink([false, false])
+                        .show(&mut columns[0], |ui| {
+                            self.draw_left(ui, &fx);
+                            ui.add_space(4.0);
                         });
-                    } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("scroll-right")
+                        .auto_shrink([false, false])
+                        .show(&mut columns[1], |ui| {
+                            self.draw_right(ui, &mut fx, &mut physics);
+                            ui.add_space(4.0);
+                        });
+                });
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("scroll-page")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        self.draw_page_top(ui, &ctx);
                         self.draw_left(ui, &fx);
                         self.draw_right(ui, &mut fx, &mut physics);
-                    }
-                    ui.add_space(4.0);
-                });
+                        ui.add_space(4.0);
+                    });
+            }
         });
 
         if fx != fx_before {
@@ -1165,6 +1171,21 @@ impl eframe::App for CursorApp {
 
 impl CursorApp {
     /// Aktueller Stand der Versionsprüfung (Kopie, damit die Sperre nicht beim Zeichnen gehalten wird).
+    /// Oberer Teil der Seite: Update-Hinweis, Einführung und Kopfzeile.
+    fn draw_page_top(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Die Übergangs-Vorschau wird nur berechnet, solange sie sichtbar ist.
+        if !self.live_enabled && self.morph_stage_visible() {
+            self.ensure_pair_loaded();
+            if self.pair_loader.is_none() {
+                self.render(ctx);
+            }
+        }
+        self.draw_update_banner(ui);
+        self.draw_intro(ui);
+        self.draw_header(ui);
+        ui.add_space(10.0);
+    }
+
     fn update_snapshot(&self) -> crate::update::UpdateState {
         self.update
             .lock()
@@ -1403,6 +1424,10 @@ impl CursorApp {
         // Setup MORPHR beendet.
         if matches!(install, crate::update::InstallState::Started) && !self.update_handled {
             self.update_handled = true;
+            if self.live_enabled {
+                // Nach dem Neustart direkt weitermorphen.
+                crate::write_resume_marker();
+            }
             self.stop_live();
         }
         if !matches!(install, crate::update::InstallState::Started) {
