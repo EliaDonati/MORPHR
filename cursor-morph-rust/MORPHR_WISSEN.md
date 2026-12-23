@@ -1008,3 +1008,7 @@ Der Eintrag für 0.29.5 fehlte in `intro.rs` (der Test `newest_entry_matches_car
 - Maus über einer Paketkachel: Die Vorschau links spielt die Animationen aller Cursor ab (Tempo = `anim_speed`). Ohne Hover Standbilder. Läuft unabhängig von der Einstellung für Dauer-Animationen. Download-Karten sind unverändert.
 - `cursorfmt::animation`, `packs::fit_thumbs` (gemeinsamer Ausschnitt am Klickpunkt), `main.rs` `PackAnim`/`update_pack_anim`/`for_each_pack_cursor`. Volle Bildrate: Solange animiert wird, zeichnet die App dauernd neu (VSync) und blendet zwischen den Bildern über. Höchstens 240 Schritte je Cursor, nur ein Paket im Speicher, nicht in der `.thumbs`-Datei gespeichert.
 - Nicht gebaut (`eframe` fehlte): auf Windows mit `cargo test` und `cargo build --release` prüfen.
+
+## Übergangs-Vorschau mit voller Bildrate
+- `CursorApp::render`: Bewegungs-/Animationsvorschau (vorher alle 33 ms) und Übergang (vorher 1/60 s) zeichnen jetzt mit `request_repaint()`, also im Takt des Monitors (VSync). Sparmodus unverändert (66 ms bzw. 1/60 s).
+- Nicht kompiliert und nicht gemessen; auf Windows mit `cargo test` und `cargo build --release` prüfen.

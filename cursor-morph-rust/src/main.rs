@@ -4173,8 +4173,12 @@ impl CursorApp {
             self.render_at(ctx, elapsed, 0.0, 0.0, None);
             self.texture_dirty = false;
             if animated || motion {
-                let eco = self.shared.eco_active.load(Ordering::Relaxed);
-                ctx.request_repaint_after(Duration::from_millis(if eco { 66 } else { 33 }));
+                // Volle Bildrate (VSync folgt dem Monitor); nur der Sparmodus bremst.
+                if self.shared.eco_active.load(Ordering::Relaxed) {
+                    ctx.request_repaint_after(Duration::from_millis(66));
+                } else {
+                    ctx.request_repaint();
+                }
             }
             self.schedule_loop(ctx);
             return;
@@ -4193,8 +4197,10 @@ impl CursorApp {
                 self.reverse = !self.reverse;
                 self.loop_at = Some(Instant::now() + Duration::from_millis(900));
             }
-        } else {
+        } else if self.shared.eco_active.load(Ordering::Relaxed) {
             ctx.request_repaint_after(Duration::from_secs_f32(1.0 / 60.0));
+        } else {
+            ctx.request_repaint();
         }
     }
 
