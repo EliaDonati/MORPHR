@@ -1,6 +1,49 @@
 # Paket: Filter, Filter
-AbyssGlow: Leuchtend, Dunkel
-AetherAurora: Leuchtend
-BasicDark: Schlicht, Dunkel
-BasicLight: Schlicht, Hell
-Tannenbaum: Winter
+AbyssGlow: Leuchtend, Natur
+AetherAurora: Bunt
+AetherEmber: Bunt
+AetherJade: Bunt
+Aura: Leuchtend, Bunt
+BasicDark: Schlicht
+BasicLight: Schlicht
+Blaupause: Gaming & Tech, Kreativ
+BurningMeteor: Leuchtend
+CrystalCave: Natur, Fantasy
+CrystalNova: Bunt, Fantasy
+CyberHUD: Leuchtend, Gaming & Tech
+Divine: Fantasy
+Dragonfire: Fantasy
+FluidsBlue: Bunt
+FrogPond: Cute, Natur
+GlitchError: Gaming & Tech
+Halloween: Gruselig
+HelloKitty: Cute
+Horror: Gruselig
+Ink: Kreativ
+KawaiiMochi: Cute
+Lebkuchen: Weihnachten
+LiquidSun: Leuchtend, Bunt
+MagicSchool: Fantasy
+MidnightBloom: Natur
+NeonAurora: Leuchtend
+NeonGlitch: Leuchtend, Gaming & Tech
+NeonLava: Leuchtend
+NeonOcean: Leuchtend
+NeonToxic: Leuchtend
+NeonXmas: Leuchtend, Weihnachten
+Nordpol: Cute, Weihnachten
+Origami: Kreativ
+PinkRibbon: Cute
+PixelQuest: Fantasy, Gaming & Tech
+PrismaPulse: Leuchtend, Bunt
+PrismDrift: Leuchtend, Bunt
+PrismDriftAurora: Leuchtend, Bunt
+PrismDriftEmber: Leuchtend, Bunt
+Sakura: Cute, Natur
+StainedGlass: Bunt, Kreativ
+StickerBerry: Schlicht, Bunt
+StickerMint: Schlicht, Bunt
+StickerOcean: Schlicht, Bunt
+Tannenbaum: Cute, Weihnachten
+Teddybear: Cute
+Thunderstorm: Natur
