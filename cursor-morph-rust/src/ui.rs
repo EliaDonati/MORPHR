@@ -599,48 +599,89 @@ fn online_preview_strip(ui: &mut egui::Ui, strip: &PreviewStrip) -> Option<Strin
     }
 }
 
-/// Vorschau aller Cursor eines Pakets als Raster (Bild mit Name darunter).
+const PREVIEW_CELL: f32 = 92.0;
+const PREVIEW_GAP: f32 = 8.0;
+const PREVIEW_IMG: f32 = 56.0;
+/// So viele Reihen hat der Vorschau-Kasten mindestens (17 Cursor passen bei normaler Breite hinein).
+const PREVIEW_MIN_ROWS: usize = 3;
+const PREVIEW_MAX_ROWS: usize = 8;
+
+/// Wie viele Vorschau-Kacheln nebeneinander in `width` Pixel passen.
+fn pack_preview_columns(width: f32) -> usize {
+    (((width + PREVIEW_GAP) / (PREVIEW_CELL + PREVIEW_GAP)).floor().max(1.0)) as usize
+}
+
+/// Feste Höhe des Vorschau-Kastens für `count` Cursor bei der Breite `width`.
+fn pack_preview_height(width: f32, count: usize) -> f32 {
+    let rows = count
+        .div_ceil(pack_preview_columns(width))
+        .clamp(PREVIEW_MIN_ROWS, PREVIEW_MAX_ROWS);
+    rows as f32 * (PREVIEW_CELL + PREVIEW_GAP) - PREVIEW_GAP
+}
+
+/// Vorschau aller Cursor eines Pakets als Raster (Bild mit Name darunter) in einem Kasten fester
+/// Höhe. Der Kasten ist immer da: Ohne Auswahl (`shown` = falsch), beim Laden und ohne Vorschau
+/// steht ein Hinweis darin. Würde der Platz je nach Zustand wechseln, schöbe die Vorschau die
+/// Paket-Kacheln unter der Maus weg und verschwände sofort wieder.
 /// `thumbs`: `None` = wird noch geladen, leer = keine Vorschau möglich.
-fn pack_preview_grid(ui: &mut egui::Ui, thumbs: Option<&Vec<PackThumbTex>>) {
-    const CELL_W: f32 = 92.0;
-    const CELL_H: f32 = 92.0;
-    const IMG: f32 = 56.0;
-    let Some(list) = thumbs else {
-        hint(ui, "Vorschau wird geladen …");
-        return;
-    };
-    if list.is_empty() {
-        hint(ui, "Für dieses Paket ist keine Vorschau möglich.");
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-        for thumb in list {
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(CELL_W, CELL_H), egui::Sense::hover());
-            let painter = ui.painter_at(rect);
+fn pack_preview_grid(ui: &mut egui::Ui, thumbs: Option<&Vec<PackThumbTex>>, shown: bool, height: f32) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let list = match thumbs {
+        Some(list) if !list.is_empty() => list,
+        other => {
+            let text = if !shown {
+                "Fahre mit der Maus über ein Paket, um seine Cursor zu sehen."
+            } else if other.is_none() {
+                "Vorschau wird geladen …"
+            } else {
+                "Für dieses Paket ist keine Vorschau möglich."
+            };
             painter.rect_filled(rect, 10.0, STAGE);
-            // Bild in einen IMG×IMG-Kasten einpassen (kleine Cursor bleiben klein, nie vergrößert).
-            let size = thumb.texture.size_vec2();
-            let scale = (IMG / size.x.max(1.0)).min(IMG / size.y.max(1.0)).min(1.0);
-            let area = egui::Rect::from_center_size(
-                egui::pos2(rect.center().x, rect.top() + 8.0 + IMG * 0.5),
-                size * scale,
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(14.0),
+                MUTED,
             );
-            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            painter.image(thumb.texture.id(), area, uv, Color32::WHITE);
-            if !thumb.label.is_empty() {
-                let text = fit_text(ui, &thumb.label, 11.5, CELL_W - 10.0);
-                painter.text(
-                    egui::pos2(rect.center().x, rect.bottom() - 11.0),
-                    egui::Align2::CENTER_CENTER,
-                    text,
-                    egui::FontId::proportional(11.5),
-                    TEXT_DIM,
-                );
-                let _ = response.on_hover_text(&thumb.label);
-            }
+            return;
         }
-    });
+    };
+    let columns = pack_preview_columns(width);
+    let rows = (((height + PREVIEW_GAP) / (PREVIEW_CELL + PREVIEW_GAP)).floor() as usize).max(1);
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    for (index, thumb) in list.iter().enumerate().take(columns * rows) {
+        let (column, row) = (index % columns, index / columns);
+        let origin = rect.min
+            + egui::vec2(
+                column as f32 * (PREVIEW_CELL + PREVIEW_GAP),
+                row as f32 * (PREVIEW_CELL + PREVIEW_GAP),
+            );
+        let cell = egui::Rect::from_min_size(origin, egui::vec2(PREVIEW_CELL, PREVIEW_CELL));
+        painter.rect_filled(cell, 10.0, STAGE);
+        // Bild in einen IMG×IMG-Kasten einpassen (kleine Cursor bleiben klein, nie vergrößert).
+        let size = thumb.texture.size_vec2();
+        let scale = (PREVIEW_IMG / size.x.max(1.0)).min(PREVIEW_IMG / size.y.max(1.0)).min(1.0);
+        let area = egui::Rect::from_center_size(
+            egui::pos2(cell.center().x, cell.top() + 8.0 + PREVIEW_IMG * 0.5),
+            size * scale,
+        );
+        painter.image(thumb.texture.id(), area, uv, Color32::WHITE);
+        if !thumb.label.is_empty() {
+            let text = fit_text(ui, &thumb.label, 11.5, PREVIEW_CELL - 10.0);
+            painter.text(
+                egui::pos2(cell.center().x, cell.bottom() - 11.0),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(11.5),
+                TEXT_DIM,
+            );
+            let id = ui.id().with(("pack-preview-cell", index));
+            let _ = ui.interact(cell, id, egui::Sense::hover()).on_hover_text(&thumb.label);
+        }
+    }
 }
 
 /// Button über die volle Breite.
@@ -2218,17 +2259,25 @@ impl CursorApp {
             if packs.is_empty() {
                 hint(ui, "Noch keine Pakete gespeichert. Lade unten ein Paket herunter oder füge dein eigenes ZIP hinzu.");
             } else {
-                if let Some(path) = &shown_path {
-                    let hovering = self.pack_hover.as_ref() == Some(path);
-                    let is_active_shown = active.as_ref() == Some(path);
-                    let name = packs
-                        .iter()
-                        .find(|pack| pack.path == *path)
-                        .map(|pack| pack.name.clone())
-                        .unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Vorschau").strong().color(TEXT));
-                        ui.label(RichText::new(fit_text(ui, &name, 15.0, 260.0)).color(TEXT_DIM));
+                // Die Vorschau hat immer denselben Platz (auch ohne Auswahl und beim Laden). Wechselte der
+                // Platz, schöbe sie beim Darüberfahren die Kacheln nach unten, die Maus wäre nicht mehr
+                // auf der Kachel, die Vorschau verschwände wieder usw.
+                let most = packs
+                    .iter()
+                    .filter_map(|pack| self.pack_thumbs.get(&pack.path))
+                    .map(|list| list.len())
+                    .max()
+                    .unwrap_or(0);
+                let preview_height = pack_preview_height(ui.available_width(), most);
+                let (shown_name, note) = match &shown_path {
+                    Some(path) => {
+                        let hovering = self.pack_hover.as_ref() == Some(path);
+                        let is_active_shown = active.as_ref() == Some(path);
+                        let name = packs
+                            .iter()
+                            .find(|pack| pack.path == *path)
+                            .map(|pack| pack.name.clone())
+                            .unwrap_or_default();
                         let note = if hovering && !is_active_shown {
                             Some(("unter der Maus", AMBER))
                         } else if is_active_shown {
@@ -2236,13 +2285,26 @@ impl CursorApp {
                         } else {
                             None
                         };
-                        if let Some((text, color)) = note {
-                            ui.label(RichText::new(text).small().color(color));
-                        }
-                    });
-                    pack_preview_grid(ui, self.pack_thumbs.get(path));
-                    ui.add_space(8.0);
-                }
+                        (name, note)
+                    }
+                    None => (String::new(), None),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Vorschau").strong().color(TEXT));
+                    if !shown_name.is_empty() {
+                        ui.label(RichText::new(fit_text(ui, &shown_name, 15.0, 260.0)).color(TEXT_DIM));
+                    }
+                    if let Some((text, color)) = note {
+                        ui.label(RichText::new(text).small().color(color));
+                    }
+                });
+                pack_preview_grid(
+                    ui,
+                    shown_path.as_ref().and_then(|path| self.pack_thumbs.get(path)),
+                    shown_path.is_some(),
+                    preview_height,
+                );
+                ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
                     for pack in &packs {

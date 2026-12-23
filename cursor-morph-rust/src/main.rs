@@ -2573,10 +2573,9 @@ impl CursorApp {
                 }
                 if let Some(config) = self.startup_config.take() {
                     self.restore_selection(&config);
-                    if !config.zip_path.is_empty() {
-                        self.zip_text = config.zip_path.clone();
-                    }
                 }
+                // Das gewählte Paket gleich merken (nicht erst beim nächsten Takt).
+                self.save_config_now();
             }
             Ok((_, Ok(_))) => {
                 self.startup_config = None;
@@ -3748,6 +3747,15 @@ impl CursorApp {
             self.target = index;
         }
         self.attempted_pair = None;
+    }
+
+    /// Speichert die Einstellungen sofort statt erst beim nächsten Sekundentakt, z. B. nach einem
+    /// Paketwechsel (ein Neustart gleich danach verliert die Wahl so nicht).
+    fn save_config_now(&mut self) {
+        self.last_save_check = Instant::now()
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or_else(Instant::now);
+        self.maybe_save_config();
     }
 
     fn maybe_save_config(&mut self) {
@@ -4937,6 +4945,21 @@ fn save_config_text(text: &str) {
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(dir.join("settings.ini"), text);
     }
+}
+
+/// Reihenfolge, in der beim Start nach dem Cursor-Paket gesucht wird: zuerst das zuletzt gewählte
+/// (`zip_path` der Einstellungen; seit v0.25 eine Kopie im Paketordner), dann die alte
+/// `library.zip`. Früher kam beim Autostart die `library.zip` zuerst: eine alte, nicht mehr
+/// aktualisierte Datei verdrängte dann nach jedem Windows-Neustart das gewählte Paket.
+fn startup_candidates(zip_path: &str, library: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if !zip_path.is_empty() {
+        candidates.push(PathBuf::from(zip_path));
+    }
+    if let Some(library) = library {
+        candidates.push(library);
+    }
+    candidates
 }
 
 fn library_zip_path() -> Option<PathBuf> {
@@ -6364,24 +6387,12 @@ fn main() -> eframe::Result<()> {
             #[cfg(windows)]
             app.start_background_signal(&cc.egui_ctx);
             app.autostart = autostart_enabled();
-            let mut candidates: Vec<PathBuf> = Vec::new();
-            if !config.zip_path.is_empty() {
-                candidates.push(PathBuf::from(&config.zip_path));
-            }
-            if let Some(library) = library_zip_path() {
-                candidates.push(library);
-            }
-            if autostart {
-                candidates.reverse();
-            }
+            let candidates = startup_candidates(&config.zip_path, library_zip_path());
             if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
                 if autostart {
                     // Unsichtbarer Start: hier zeichnet kein Fenster, also direkt und ohne Umweg.
                     if app.load_zip(&cc.egui_ctx, path) {
                         app.restore_selection(&config);
-                        if !config.zip_path.is_empty() {
-                            app.zip_text = config.zip_path.clone();
-                        }
                         app.preload_assets_sync();
                         app.apply_windows_cursors();
                     }
@@ -6532,5 +6543,19 @@ mod tests {
             // Kantenglättung: es gibt Zwischenwerte beim Alpha.
             assert!(rgba.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255), "keine weichen Kanten bei {side}px");
         }
+    }
+
+    #[test]
+    fn startup_prefers_the_chosen_pack_over_the_old_library_file() {
+        let library = Some(PathBuf::from("library.zip"));
+        // Gewähltes Paket zuerst – auch beim Autostart nach einem Windows-Neustart.
+        assert_eq!(
+            startup_candidates("packs/Blau.zip", library.clone()),
+            vec![PathBuf::from("packs/Blau.zip"), PathBuf::from("library.zip")]
+        );
+        // Ohne gemerkte Wahl bleibt die alte library.zip als Rückfall.
+        assert_eq!(startup_candidates("", library.clone()), vec![PathBuf::from("library.zip")]);
+        assert!(startup_candidates("", None).is_empty());
+        assert_eq!(startup_candidates("a.zip", None), vec![PathBuf::from("a.zip")]);
     }
 }
