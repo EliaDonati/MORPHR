@@ -47,3 +47,4 @@ StickerOcean: Schlicht, Bunt
 Tannenbaum: Cute, Weihnachten
 Teddybear: Cute
 Thunderstorm: Natur
+Halloween2: Gruselig
