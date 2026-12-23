@@ -912,3 +912,27 @@ Das in dieser Sitzung zuerst gemeldete Problem „Cursor bei Vollbild unsichtbar
 - Test `startup_prefers_the_chosen_pack_over_the_old_library_file`.
 **Prüfstand:** nicht kompiliert, nicht gestartet (kein Rust in der Sitzung); Klammern aller geänderten Dateien geprüft. Auf Windows prüfen: (1) Pakete-Tab öffnen: Vorschau-Kasten sofort da, Hinweistext; (2) über Kacheln fahren: nichts springt, Vorschau wechselt; (3) Paket wählen, Windows neu starten (Autostart an): gleiches Paket aktiv; (4) Kasten bei Paketen mit wenigen und vielen Cursorn gleich hoch.
 
+
+
+## Neu: Suche in den Einstellungen (Version 0.29.6)
+
+**Bedienung:** Suchfeld über der Tab-Leiste (Strg+F springt hinein, Esc oder × leert es, Enter öffnet den ersten Treffer). Solange etwas drinsteht, ersetzt die Trefferliste Tab-Leiste und Inhalt. Ein Klick auf einen Treffer wechselt zum Tab, scrollt zur Einstellung und hebt sie ca. 2,4 s farbig hervor (Zeile pulsiert, blendet aus).
+
+**Treffer:** Genaue Treffer zuerst (alle Suchwörter kommen vor), darunter „Ähnliche Einstellungen“ (Tippfehler oder nur ein Teil der Suchwörter passt). Ohne genauen Treffer steht „Keine genaue Übereinstimmung. Meintest du vielleicht:“.
+
+**Sprachen:** Jeder Index-Eintrag hat Suchwörter auf Deutsch (`de`, Synonyme), Englisch (`en`), Französisch (`fr`), Spanisch (`es`) und Italienisch (`it`). Verglichen wird in gefalteter Form (`fold`): Kleinbuchstaben, ohne Akzente/Umlaute, `ß`→`ss`, `ae/oe/ue`→`a/o/u`. „grösse“, „groesse“, „Größe“, „démarrage“, „opacità“ funktionieren also gleich. Füllwörter und allgemeine Verben („how to change the“, „comment changer la“, „wo ist der“) werden aus der Anfrage entfernt (`STOPWORDS`).
+
+**Ähnlichkeit:** Edit-Distanz mit Vertauschung (`edit_distance`), erlaubte Tippfehler nach Wortlänge (4–6 Buchstaben: 1, ab 7: 2, darunter keine), auch gegen den gleich langen Wortanfang. Einzahl/Mehrzahl und Endungen zählen über `same_stem` (≥5 gemeinsame Anfangsbuchstaben, höchstens 2 abweichende Endbuchstaben) als genau, Tippfehler in der Wortmitte nur als ähnlich. Höchstens 30 genaue und 8 ähnliche Treffer.
+
+**Dateien:**
+- `src/settingsearch.rs` (nur `std`, eigene Tests): `ENTRIES` (95 Einträge: Einstellungen, Gruppenüberschriften, einige Schaltflächen), `search()`, `fold()`, `TAB_TITLES`. `ENTRIES` ist ein `static` (nicht `const`), damit Zeigervergleiche `ptr::eq` stimmen.
+- `src/ui.rs`: `SearchFocus`, `search_begin_tab` / `search_note_title` / `search_note_main_switch` / `search_highlight` (Haken in `title`, `field_label`, `switch_row`/`paint_switch`, `setting_label`, `paint_button`), `settings_search_bar`, `settings_search_results`, `search_result_row`, `open_settings_hit`, `tab_key`. Felder in `CursorApp`: `settings_search`, `settings_search_done`, `settings_results` (Suche läuft nur bei geänderter Eingabe).
+- Hervorhebung erkennt eine Einstellung an **Tab + Gruppe + Beschriftung**. Gruppe = zuletzt gezeichnete Überschrift; in Tabs ganz ohne Überschrift (Effekte, Tastenkürzel) beginnt jeder Hauptschalter (`switch_row`) eine Gruppe. Dieselbe Regel steckt im Index.
+
+**Neue Einstellung hinzufügen:** In `ui.rs` einbauen, dann in `ENTRIES` (`settingsearch.rs`) einen Eintrag mit Tab, Gruppe, Beschriftung, Hilfetext und Suchwörtern in allen fünf Sprachen ergänzen. Der Test `index_matches_ui_source` schlägt fehl, wenn eine Einstellung in einer `tab_*`-Funktion nicht im Index steht (oder eine Beschriftung im Index nicht mehr in `ui.rs`). `every_entry_can_be_found_by_its_own_texts` prüft, dass jeder Eintrag über seine Beschriftung und über jede Sprache auffindbar ist. Beschriftungen müssen als Textliteral im Aufruf stehen (`format!` wird nicht erkannt).
+
+**Geprüft:** `cargo check --tests --target x86_64-pc-windows-msvc --locked` ohne neue Warnungen. Tests von `settingsearch.rs` (12) und `intro.rs` (5) laufen als eigenständige Crates (die ganze App baut nur unter Windows). **Nicht** geprüft (kein Windows in der Sitzung): Aussehen und Bedienung (Strg+F, Scrollen zur Einstellung, Hervorhebung, Zeilen der Trefferliste).
+**Auf Windows prüfen:** (1) „schatten“, „shadow“, „ombre“ eingeben, auf „Schatten“ klicken: Tab Effekte, Zeile pulsiert. (2) „schaten“: erscheint unter „Ähnliche Einstellungen“. (3) Strg+F, Esc, ×, Enter. (4) Bei 100 % und 150 % Skalierung: Zeilenhöhe und Text der Trefferliste. (5) Eine Einstellung in langer Gruppe (z. B. Effekte › Klick-Wellen › Dauer): scrollt sie ins Bild?
+
+## Changelog-Nachtrag
+Der Eintrag für 0.29.5 fehlte in `intro.rs` (der Test `newest_entry_matches_cargo_version` wäre rot gewesen). Er steht jetzt neben dem Eintrag für 0.29.6.

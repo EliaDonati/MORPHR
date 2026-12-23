@@ -93,6 +93,100 @@ fn text_width(ui: &egui::Ui, text: &str, size: f32) -> f32 {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Einstellungssuche: Sprung zu einer Einstellung und Hervorhebung
+// ---------------------------------------------------------------------------------------------
+//
+// Beim Zeichnen eines Tabs merken `title` und `switch_row`, in welcher Gruppe die folgenden
+// Einstellungen stehen. Wurde eine Einstellung über die Suche geöffnet (`SearchFocus`), hebt der
+// Baustein mit passendem Tab, passender Gruppe und passender Beschriftung sich hervor und scrollt
+// ins Bild. Die Regeln für „Gruppe“ sind dieselben wie beim Erzeugen des Index
+// (`settingsearch.rs`): jede Überschrift beginnt eine Gruppe; in Tabs ganz ohne Überschrift
+// (Effekte) beginnt jeder Hauptschalter eine.
+
+/// Die per Suche geöffnete Einstellung (kurz hervorgehoben).
+#[derive(Clone)]
+struct SearchFocus {
+    tab: String,
+    section: String,
+    label: String,
+    group: bool,
+    /// `ctx.input(|i| i.time)` beim Öffnen.
+    since: f64,
+}
+
+/// So lange bleibt die Hervorhebung sichtbar (Sekunden).
+const SEARCH_HIGHLIGHT_SECS: f64 = 2.4;
+
+fn search_id(name: &'static str) -> egui::Id {
+    egui::Id::new(("settings_search", name))
+}
+
+/// Beginnt das Zeichnen eines Tabs: Tab merken, Gruppe zurücksetzen.
+fn search_begin_tab(ctx: &egui::Context, tab_key: &str) {
+    ctx.data_mut(|d| {
+        d.insert_temp(search_id("tab"), tab_key.to_owned());
+        d.insert_temp(search_id("section"), String::new());
+        d.insert_temp(search_id("has_title"), false);
+    });
+}
+
+fn search_note_title(ctx: &egui::Context, text: &str) {
+    ctx.data_mut(|d| {
+        d.insert_temp(search_id("section"), text.to_owned());
+        d.insert_temp(search_id("has_title"), true);
+    });
+}
+
+fn search_note_main_switch(ctx: &egui::Context, label: &str) {
+    ctx.data_mut(|d| {
+        if !d.get_temp::<bool>(search_id("has_title")).unwrap_or(false) {
+            d.insert_temp(search_id("section"), label.to_owned());
+        }
+    });
+}
+
+/// Hebt den Baustein hervor, wenn er die per Suche geöffnete Einstellung ist.
+/// `group`: `true` bei Überschriften (`title`), dort zählt die Gruppe nicht.
+fn search_highlight(ui: &mut egui::Ui, label: &str, group: bool, rect: egui::Rect) {
+    let ctx = ui.ctx().clone();
+    let Some(focus) = ctx.data(|d| d.get_temp::<SearchFocus>(search_id("focus"))) else {
+        return;
+    };
+    if focus.label != label || focus.group != group {
+        return;
+    }
+    let (tab, section) = ctx.data(|d| {
+        (
+            d.get_temp::<String>(search_id("tab")).unwrap_or_default(),
+            d.get_temp::<String>(search_id("section")).unwrap_or_default(),
+        )
+    });
+    if focus.tab != tab || (!group && focus.section != section) {
+        return;
+    }
+    let now = ctx.input(|i| i.time);
+    let age = (now - focus.since).max(0.0);
+    if age > SEARCH_HIGHLIGHT_SECS {
+        return;
+    }
+    // Während der Tab einblendet verschiebt sich das Layout noch: kurz mitscrollen.
+    if age < 0.45 {
+        ui.scroll_to_rect(rect.expand(24.0), Some(egui::Align::Center));
+    }
+    let fade = (1.0 - ((age - 1.5) / (SEARCH_HIGHLIGHT_SECS - 1.5)).clamp(0.0, 1.0)) as f32;
+    let pulse = if animations_on() { 0.65 + 0.35 * ((age * 7.0).sin() as f32) } else { 1.0 };
+    let area = rect.expand2(egui::vec2(8.0, 3.0));
+    ui.painter().rect_filled(area, 9.0, ACCENT.gamma_multiply(0.14 * fade));
+    ui.painter().rect_stroke(
+        area,
+        9.0,
+        egui::Stroke::new(1.6, ACCENT.gamma_multiply(pulse * fade)),
+        egui::StrokeKind::Outside,
+    );
+    ctx.request_repaint();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Bausteine
 // ---------------------------------------------------------------------------------------------
 
@@ -110,11 +204,14 @@ fn group<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R) ->
 }
 
 fn title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).size(16.0).strong().color(TEXT));
+    let response = ui.label(RichText::new(text).size(16.0).strong().color(TEXT));
+    search_highlight(ui, text, true, response.rect);
+    search_note_title(ui.ctx(), text);
 }
 
 fn field_label(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).small().color(TEXT_DIM));
+    let response = ui.label(RichText::new(text).small().color(TEXT_DIM));
+    search_highlight(ui, text, false, response.rect);
 }
 
 fn hint(ui: &mut egui::Ui, text: &str) {
@@ -184,6 +281,7 @@ fn paint_switch(
 ) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+    search_highlight(ui, label, false, rect);
     let mut changed = false;
     if response.clicked() {
         *value = !*value;
@@ -239,7 +337,10 @@ fn paint_switch(
 
 /// Hauptschalter einer Gruppe (große Beschriftung).
 fn switch_row(ui: &mut egui::Ui, value: &mut bool, label: &str, tip: &str) -> bool {
-    paint_switch(ui, value, label, tip, 16.0, TEXT)
+    let changed = paint_switch(ui, value, label, tip, 16.0, TEXT);
+    // Wie `title` leitet ein Hauptschalter eine Gruppe ein, wenn der Tab keine Überschriften hat.
+    search_note_main_switch(ui.ctx(), label);
+    changed
 }
 
 /// Nebenschalter innerhalb einer Gruppe (kleinere Beschriftung).
@@ -302,6 +403,7 @@ fn paint_button(
 ) -> egui::Response {
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(size, sense);
+    search_highlight(ui, text, false, rect);
     let (mut fill, fg) = match look {
         Look::Primary => (ACCENT, Color32::WHITE),
         Look::Success => (Color32::from_rgb(36, 160, 128), Color32::WHITE),
@@ -690,6 +792,48 @@ fn action(ui: &mut egui::Ui, text: &str, look: Look, height: f32) -> egui::Respo
     paint_button(ui, egui::vec2(width, height), text, look, true)
 }
 
+/// Eine Trefferzeile der Einstellungssuche: Name, Pfad („Effekte › Schatten“) und Hilfetext.
+/// Gibt `true` zurück, wenn sie angeklickt wurde.
+fn search_result_row(ui: &mut egui::Ui, entry: &crate::settingsearch::Entry) -> bool {
+    let width = ui.available_width();
+    let height = if entry.tip.is_empty() { 50.0 } else { 70.0 };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), dur(0.12));
+    let painter = ui.painter();
+    painter.rect_filled(rect, 10.0, mix(SURFACE, SURFACE_HI, hover));
+    let tab = crate::settingsearch::tab_title(entry.tab);
+    let path = match (entry.group, entry.section.is_empty()) {
+        (true, _) => format!("{tab} · Bereich"),
+        (false, true) => tab.to_owned(),
+        (false, false) => format!("{tab} › {}", entry.section),
+    };
+    painter.text(
+        rect.left_top() + egui::vec2(14.0, 10.0),
+        egui::Align2::LEFT_TOP,
+        fit_text(ui, entry.label, 15.5, width - 28.0),
+        egui::FontId::proportional(15.5),
+        TEXT,
+    );
+    painter.text(
+        rect.left_top() + egui::vec2(14.0, 31.0),
+        egui::Align2::LEFT_TOP,
+        fit_text(ui, &path, 12.5, width - 28.0),
+        egui::FontId::proportional(12.5),
+        ACCENT,
+    );
+    if !entry.tip.is_empty() {
+        painter.text(
+            rect.left_top() + egui::vec2(14.0, 49.0),
+            egui::Align2::LEFT_TOP,
+            fit_text(ui, entry.tip, 12.5, width - 28.0),
+            egui::FontId::proportional(12.5),
+            MUTED,
+        );
+    }
+    ui.add_space(4.0);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
 /// Kleiner Button, so breit wie sein Text.
 fn small_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let width = text_width(ui, text, 15.0) + 28.0;
@@ -698,7 +842,7 @@ fn small_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 /// Beschriftung einer Einstellungszeile (feste Breite, damit alle Regler untereinander stehen).
 fn setting_label(ui: &mut egui::Ui, text: &str, tip: &str) {
-    ui.allocate_ui_with_layout(
+    let inner = ui.allocate_ui_with_layout(
         egui::vec2(LABEL_W, 24.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
@@ -708,6 +852,10 @@ fn setting_label(ui: &mut egui::Ui, text: &str, tip: &str) {
             }
         },
     );
+    // Die ganze Zeile (Beschriftung und Regler) hervorheben, nicht nur die Beschriftung.
+    let label_rect = inner.response.rect;
+    let row = egui::Rect::from_min_max(label_rect.min, egui::pos2(ui.max_rect().right(), label_rect.max.y));
+    search_highlight(ui, text, false, row);
 }
 
 /// Einstellungszeile: Beschriftung links, Regler rechts. `tip` erscheint beim Darüberfahren.
@@ -1611,6 +1759,20 @@ impl CursorApp {
     }
 
     fn draw_right(&mut self, ui: &mut egui::Ui, fx: &mut Fx, physics: &mut Physics) {
+        let ctx = ui.ctx().clone();
+        // Die Hervorhebung einer per Suche geöffneten Einstellung läuft nach einer Weile aus.
+        let now = ctx.input(|i| i.time);
+        let expired = ctx
+            .data(|d| d.get_temp::<SearchFocus>(search_id("focus")))
+            .is_some_and(|focus| now - focus.since > SEARCH_HIGHLIGHT_SECS);
+        if expired {
+            ctx.data_mut(|d| d.remove::<SearchFocus>(search_id("focus")));
+        }
+        self.settings_search_bar(ui);
+        if !self.settings_search.trim().is_empty() {
+            self.settings_search_results(ui);
+            return;
+        }
         self.tab_bar(ui);
         // Beim Tabwechsel blendet der Inhalt ein und gleitet leicht nach oben.
         let now = ui.ctx().input(|i| i.time);
@@ -1624,6 +1786,7 @@ impl CursorApp {
             ui.set_opacity(eased);
             ui.add_space((1.0 - eased) * 14.0);
         }
+        search_begin_tab(&ctx, Self::tab_key(self.tab));
         match self.tab {
             Tab::Cursor => self.tab_cursor(ui, fx),
             Tab::Packs => self.tab_packs(ui),
@@ -1636,6 +1799,159 @@ impl CursorApp {
             Tab::System => self.tab_system(ui, fx, physics),
             Tab::Performance => self.tab_performance(ui),
         }
+    }
+
+    /// Gegenstück zu `tab_from_key`: Schlüssel eines Tabs (wie in `settingsearch::TAB_TITLES`).
+    fn tab_key(tab: Tab) -> &'static str {
+        match tab {
+            Tab::Cursor => "cursor",
+            Tab::Packs => "packs",
+            Tab::Effects => "effects",
+            Tab::Physics => "physics",
+            Tab::Comfort => "comfort",
+            Tab::Profiles => "profiles",
+            Tab::Apps => "apps",
+            Tab::Hotkeys => "hotkeys",
+            Tab::System => "system",
+            Tab::Performance => "performance",
+        }
+    }
+
+    /// Suchfeld über den Tabs. Strg+F springt hinein, Esc oder × leert es, Enter öffnet den ersten Treffer.
+    fn settings_search_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let field_id = egui::Id::new("settings_search_field");
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            ctx.memory_mut(|m| m.request_focus(field_id));
+        }
+        let mut clear = false;
+        let mut open_first = false;
+        ui.horizontal(|ui| {
+            let clear_width = if self.settings_search.is_empty() { 0.0 } else { 36.0 };
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.settings_search)
+                    .id(field_id)
+                    .hint_text("Einstellungen suchen …   (Strg+F)")
+                    .char_limit(60)
+                    .desired_width((ui.available_width() - clear_width - 8.0).max(80.0)),
+            );
+            // egui gibt den Fokus bei Esc selbst ab: darum auch `lost_focus` prüfen.
+            if (response.has_focus() || response.lost_focus()) && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                clear = true;
+            }
+            if response.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
+                open_first = true;
+            }
+            if !self.settings_search.is_empty()
+                && paint_button(ui, egui::vec2(30.0, 28.0), "×", Look::Quiet, true)
+                    .on_hover_text("Suche leeren")
+                    .clicked()
+            {
+                clear = true;
+            }
+        });
+        ui.add_space(8.0);
+        if clear {
+            self.settings_search.clear();
+            self.settings_search_done.clear();
+            self.settings_results = crate::settingsearch::Results::default();
+            return;
+        }
+        // Treffer nur neu berechnen, wenn sich die Eingabe geändert hat.
+        if self.settings_search != self.settings_search_done {
+            self.settings_results = crate::settingsearch::search(&self.settings_search);
+            self.settings_search_done = self.settings_search.clone();
+        }
+        if open_first {
+            let first = self
+                .settings_results
+                .exact
+                .first()
+                .or_else(|| self.settings_results.similar.first())
+                .copied();
+            if let Some(entry) = first {
+                self.open_settings_hit(&ctx, entry);
+            }
+        }
+    }
+
+    /// Trefferliste anstelle des Tab-Inhalts: erst genaue, dann ähnliche Treffer.
+    fn settings_search_results(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let exact = self.settings_results.exact.clone();
+        let similar = self.settings_results.similar.clone();
+        let mut open: Option<&'static crate::settingsearch::Entry> = None;
+        if exact.is_empty() && similar.is_empty() {
+            group(ui, |ui| {
+                title(ui, "Nichts gefunden");
+                hint(
+                    ui,
+                    &format!(
+                        "Zu „{}“ gibt es keine Einstellung. Versuche ein anderes Wort, zum Beispiel Größe, Schatten, Autostart, shadow oder battery.",
+                        self.settings_search.trim()
+                    ),
+                );
+            });
+            return;
+        }
+        if !exact.is_empty() {
+            let count = exact.len();
+            hint(ui, &if count == 1 { "1 Treffer".to_owned() } else { format!("{count} Treffer") });
+            ui.add_space(4.0);
+            for entry in &exact {
+                if search_result_row(ui, entry) {
+                    open = Some(entry);
+                }
+            }
+        }
+        if !similar.is_empty() {
+            ui.add_space(10.0);
+            let heading = if exact.is_empty() {
+                "Keine genaue Übereinstimmung. Meintest du vielleicht:"
+            } else {
+                "Ähnliche Einstellungen"
+            };
+            ui.label(RichText::new(heading).color(TEXT_DIM));
+            ui.add_space(4.0);
+            for entry in &similar {
+                if search_result_row(ui, entry) {
+                    open = Some(entry);
+                }
+            }
+        }
+        if let Some(entry) = open {
+            self.open_settings_hit(&ctx, entry);
+        }
+    }
+
+    /// Wechselt zum Tab der Einstellung, schließt die Suche und hebt die Einstellung hervor.
+    fn open_settings_hit(&mut self, ctx: &egui::Context, entry: &'static crate::settingsearch::Entry) {
+        let target = Self::tab_from_key(entry.tab);
+        let position = |tab: Tab| {
+            crate::settingsearch::TAB_TITLES.iter().position(|(key, _)| *key == Self::tab_key(tab)).unwrap_or(0)
+        };
+        let moves_right = position(target) > position(self.tab);
+        // Die Zeit VOR `data_mut` lesen (ein `ctx.input` innerhalb von `data_mut` friert das Fenster ein).
+        let now = ctx.input(|i| i.time);
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::new("tab_moves_right"), moves_right);
+            d.insert_temp(egui::Id::new("tab_switch_at"), now);
+            d.insert_temp(
+                search_id("focus"),
+                SearchFocus {
+                    tab: entry.tab.to_owned(),
+                    section: entry.section.to_owned(),
+                    label: entry.label.to_owned(),
+                    group: entry.group,
+                    since: now,
+                },
+            );
+        });
+        self.tab = target;
+        self.settings_search.clear();
+        self.settings_search_done.clear();
+        self.settings_results = crate::settingsearch::Results::default();
+        ctx.request_repaint();
     }
 
     fn tab_cursor(&mut self, ui: &mut egui::Ui, fx: &mut Fx) {

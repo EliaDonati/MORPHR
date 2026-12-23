@@ -12,6 +12,24 @@ pub struct Release {
 /// Neueste Version zuerst. Bei jeder neuen Version hier oben einen Eintrag ergänzen.
 pub const CHANGELOG: &[Release] = &[
     Release {
+        version: "0.29.6",
+        title: "Einstellungen durchsuchen",
+        items: &[
+            "Neues Suchfeld über den Tabs (oder mit Strg+F): findet jede Einstellung in allen Tabs und springt direkt dorthin",
+            "Die Suche versteht auch Englisch, Französisch, Spanisch und Italienisch, ignoriert Groß-/Kleinschreibung, Akzente und Umlaute („grösse“, „groesse“ und „Größe“ sind gleich)",
+            "Bei Tippfehlern oder nur teilweise passenden Wörtern zeigt MORPHR ähnliche Einstellungen an",
+            "Die gefundene Einstellung wird kurz farbig hervorgehoben",
+        ],
+    },
+    Release {
+        version: "0.29.5",
+        title: "Pakete-Tab ruhiger, gewähltes Paket bleibt nach dem Neustart",
+        items: &[
+            "Im Pakete-Tab hat die Vorschau immer dieselbe Höhe, die Kacheln springen nicht mehr, wenn du mit der Maus darüberfährst",
+            "Nach einem Windows-Neustart ist wieder das Cursor-Paket aktiv, das du gewählt hast",
+        ],
+    },
+    Release {
         version: "0.29.4",
         title: "Viel mehr Cursor-Formate",
         items: &[
@@ -293,13 +311,15 @@ mod tests {
 
     #[test]
     fn releases_since_filters() {
-        let all = releases_since("0.0.0", "0.29.4");
+        let all = releases_since("0.0.0", "0.29.6");
         assert_eq!(all.len(), CHANGELOG.len());
-        let few = releases_since("0.27.0", "0.29.4");
-        assert_eq!(few.len(), 5);
-        assert_eq!(few[0].version, "0.29.4");
-        assert!(releases_since("0.29.4", "0.29.4").is_empty());
-        // Wer 0.28.0 hat, sieht die Neuheiten von 0.29.2, 0.29.3 und 0.29.4.
-        assert_eq!(releases_since("0.28.0", "0.29.4").len(), 3);
+        let few = releases_since("0.27.0", "0.29.6");
+        assert_eq!(few.len(), 7);
+        assert_eq!(few[0].version, "0.29.6");
+        assert!(releases_since("0.29.6", "0.29.6").is_empty());
+        // Wer 0.28.0 hat, sieht die Neuheiten von 0.29.2 bis 0.29.6.
+        assert_eq!(releases_since("0.28.0", "0.29.6").len(), 5);
+        // Wer 0.29.5 hat, sieht nur die Suche.
+        assert_eq!(releases_since("0.29.5", "0.29.6").len(), 1);
     }
 }

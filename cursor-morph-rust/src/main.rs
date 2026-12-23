@@ -34,6 +34,7 @@ mod intro;
 mod loading;
 mod packdl;
 mod packs;
+mod settingsearch;
 mod tray;
 mod ui;
 mod update;
@@ -1070,6 +1071,11 @@ struct CursorApp {
     pack_thumbs: HashMap<PathBuf, Vec<PackThumbTex>>,
     /// Paket, über dessen Kachel die Maus im letzten Bild war (die Vorschau zeigt dann dieses).
     pack_hover: Option<PathBuf>,
+    /// Text im Suchfeld der Einstellungen (leer = normale Tab-Ansicht).
+    settings_search: String,
+    /// Eingabe, zu der `settings_results` berechnet wurde (so wird nur bei Änderung neu gesucht).
+    settings_search_done: String,
+    settings_results: settingsearch::Results,
     pack_thumb_rx: Option<Receiver<(PathBuf, Vec<packs::Thumb>)>>,
     pack_add: Option<(u32, Receiver<Vec<Result<PathBuf, String>>>)>,
     /// Inhalt der GitHub-Ordner unter `CursorPacks`. Schlüssel = Pfad relativ zu `CursorPacks`
@@ -1215,6 +1221,9 @@ impl Default for CursorApp {
             packs_loaded: false,
             pack_thumbs: HashMap::new(),
             pack_hover: None,
+            settings_search: String::new(),
+            settings_search_done: String::new(),
+            settings_results: settingsearch::Results::default(),
             pack_thumb_rx: None,
             pack_add: None,
             pack_listings: HashMap::from([(
