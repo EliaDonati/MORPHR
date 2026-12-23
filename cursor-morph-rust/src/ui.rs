@@ -751,14 +751,15 @@ fn pack_preview_height(width: f32, count: usize) -> f32 {
 /// Paket-Kacheln unter der Maus weg und verschwände sofort wieder.
 /// `thumbs`: `None` = wird noch geladen, leer = keine Vorschau möglich.
 /// `anim`: Animationen und Sekunden seit dem Darüberfahren; ohne sie stehen die Cursor still.
-/// Rückgabe: Sekunden bis zum nächsten Bildwechsel (`None` = nichts bewegt sich).
+/// Zwischen zwei Bildern wird weich übergeblendet, damit die Bewegung mit der vollen Bildrate
+/// des Bildschirms läuft. Rückgabe: ob sich etwas bewegt.
 fn pack_preview_grid(
     ui: &mut egui::Ui,
     thumbs: Option<&Vec<PackThumbTex>>,
     anim: Option<(&[PackAnimTex], f32)>,
     shown: bool,
     height: f32,
-) -> Option<f32> {
+) -> bool {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -780,10 +781,10 @@ fn pack_preview_grid(
                 egui::FontId::proportional(14.0),
                 MUTED,
             );
-            return None;
+            return false;
         }
     };
-    let mut next_change: Option<f32> = None;
+    let mut moving = false;
     let columns = pack_preview_columns(width);
     let rows = (((height + PREVIEW_GAP) / (PREVIEW_CELL + PREVIEW_GAP)).floor() as usize).max(1);
     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
@@ -798,12 +799,12 @@ fn pack_preview_grid(
         painter.rect_filled(cell, 10.0, STAGE);
         // Bild in einen IMG×IMG-Kasten einpassen (kleine Cursor bleiben klein, nie vergrößert).
         let mut texture = &thumb.texture;
+        let mut fade = None;
         if let Some((cursors, time)) = anim {
-            if let Some((frame, wait)) = cursors.get(index).and_then(|cursor| cursor.at(time)) {
+            if let Some((frame, next)) = cursors.get(index).and_then(|cursor| cursor.at(time)) {
                 texture = frame;
-                if let Some(wait) = wait {
-                    next_change = Some(next_change.map_or(wait, |best| best.min(wait)));
-                }
+                moving |= next.is_some();
+                fade = next.filter(|(next, _)| next.id() != frame.id());
             }
         }
         let size = texture.size_vec2();
@@ -812,7 +813,18 @@ fn pack_preview_grid(
             egui::pos2(cell.center().x, cell.top() + 8.0 + PREVIEW_IMG * 0.5),
             size * scale,
         );
-        painter.image(texture.id(), area, uv, Color32::WHITE);
+        match fade {
+            Some((next, mix)) => {
+                // Das alte Bild blendet aus, das neue wird dazugezählt (Alpha 0 = additiv): So
+                // bleibt die Deckkraft beim Überblenden erhalten und nichts flackert.
+                let new = (mix * 255.0).round() as u8;
+                painter.image(texture.id(), area, uv, Color32::from_white_alpha(255 - new));
+                painter.image(next.id(), area, uv, Color32::from_rgba_premultiplied(new, new, new, 0));
+            }
+            None => {
+                painter.image(texture.id(), area, uv, Color32::WHITE);
+            }
+        }
         if !thumb.label.is_empty() {
             let text = fit_text(ui, &thumb.label, 11.5, PREVIEW_CELL - 10.0);
             painter.text(
@@ -826,7 +838,7 @@ fn pack_preview_grid(
             let _ = ui.interact(cell, id, egui::Sense::hover()).on_hover_text(&thumb.label);
         }
     }
-    next_change
+    moving
 }
 
 /// Button über die volle Breite.
@@ -1745,8 +1757,9 @@ impl CursorApp {
             let anim = anim_time.and_then(|time| {
                 self.pack_anim.as_ref().map(|anim| (anim.cursors.as_slice(), time * speed))
             });
-            if let Some(wait) = pack_preview_grid(ui, thumbs, anim, target.is_some(), height) {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f32((wait / speed).clamp(0.008, 1.0)));
+            if pack_preview_grid(ui, thumbs, anim, target.is_some(), height) {
+                // Sofort weiterzeichnen: Die Bildrate folgt dann dem Bildschirm (VSync).
+                ctx.request_repaint();
             }
         });
     }

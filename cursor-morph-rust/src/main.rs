@@ -972,15 +972,20 @@ struct PackAnimTex {
 }
 
 impl PackAnimTex {
-    /// Bild zur Zeit `time` und wie lange es noch stehen bleibt (`None` = Standbild).
-    fn at(&self, time: f32) -> Option<(&TextureHandle, Option<f32>)> {
+    /// Bild zur Zeit `time`; bei Animationen dazu das folgende Bild und der Anteil (0 bis 1),
+    /// zu dem schon dorthin übergeblendet ist (`None` = Standbild).
+    fn at(&self, time: f32) -> Option<(&TextureHandle, Option<(&TextureHandle, f32)>)> {
         let total = self.steps.last()?.1;
         if self.frames.len() < 2 || total <= 0.0 {
             return Some((self.frames.get(self.steps[0].0)?, None));
         }
         let t = time.rem_euclid(total);
-        let &(index, end) = self.steps.iter().find(|(_, end)| *end > t).or(self.steps.last())?;
-        Some((self.frames.get(index)?, Some(end - t)))
+        let at = self.steps.iter().position(|(_, end)| *end > t).unwrap_or(self.steps.len() - 1);
+        let (index, end) = self.steps[at];
+        let start = if at == 0 { 0.0 } else { self.steps[at - 1].1 };
+        let next = self.steps[(at + 1) % self.steps.len()].0;
+        let mix = ((t - start) / (end - start).max(f32::EPSILON)).clamp(0.0, 1.0);
+        Some((self.frames.get(index)?, Some((self.frames.get(next)?, mix))))
     }
 }
 

@@ -16,7 +16,7 @@ pub const THUMB: usize = 64;
 /// Die kleine Kachel zeigt davon nur die ersten zwei (Zeiger und Hand).
 pub const MAX_THUMBS: usize = 32;
 /// Höchstens so viele Schritte je Cursor in der Hover-Animation (begrenzt den Speicher).
-pub const MAX_ANIM_STEPS: usize = 90;
+pub const MAX_ANIM_STEPS: usize = 240;
 /// Längste Beschriftung eines Vorschaubilds in Bytes.
 pub const MAX_LABEL: usize = 40;
 /// Obergrenze für einen einzelnen Cursor, der für die Vorschau gelesen wird.
