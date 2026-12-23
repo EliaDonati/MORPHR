@@ -1518,7 +1518,7 @@ dependencies = [
 
 [[package]]
 name = "morphr"
-version = "0.30.0"
+version = "0.30.1"
 dependencies = [
  "eframe",
  "flate2",

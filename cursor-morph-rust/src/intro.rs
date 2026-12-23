@@ -12,6 +12,14 @@ pub struct Release {
 /// Neueste Version zuerst. Bei jeder neuen Version hier oben einen Eintrag ergänzen.
 pub const CHANGELOG: &[Release] = &[
     Release {
+        version: "0.30.1",
+        title: "Vorschau der Cursor-Pakete links",
+        items: &[
+            "Links oben zeigt die Vorschau jetzt alle Cursor des Pakets; im Tab „Pakete“ wechselt sie, wenn du mit der Maus über ein anderes Paket fährst",
+            "Die Übergangs-Vorschau (Von/Nach) gibt es nur noch in den Tabs „Effekte“ und „Physik“, wo man die Wirkung der Einstellungen sehen muss; sonst wird sie nicht mehr berechnet",
+        ],
+    },
+    Release {
         version: "0.30.0",
         title: "Schneefall im Hintergrund",
         items: &[
@@ -174,8 +182,8 @@ pub const TOUR: &[TourStep] = &[
     },
     TourStep {
         tab: Some("cursor"),
-        title: "Vorschau und Von/Nach",
-        text: "Links siehst du die Vorschau-Bühne. Wähle bei VON und NACH zwei Cursor und drücke „Übergang abspielen“, um den Morph zu sehen. „Tauschen“ vertauscht die beiden.",
+        title: "Vorschau der Cursor",
+        text: "Links siehst du alle Cursor des gewählten Pakets. Im Tab „Pakete“ zeigt die Vorschau das Paket unter der Maus. Den Übergang von einem Cursor zum nächsten (VON/NACH, „Übergang abspielen“) findest du in den Tabs „Effekte“ und „Physik“.",
     },
     TourStep {
         tab: Some("cursor"),
@@ -320,16 +328,16 @@ mod tests {
 
     #[test]
     fn releases_since_filters() {
-        let all = releases_since("0.0.0", "0.30.0");
+        let all = releases_since("0.0.0", "0.30.1");
         assert_eq!(all.len(), CHANGELOG.len());
-        let few = releases_since("0.27.0", "0.30.0");
-        assert_eq!(few.len(), 8);
-        assert_eq!(few[0].version, "0.30.0");
-        assert!(releases_since("0.30.0", "0.30.0").is_empty());
-        // Wer 0.28.0 hat, sieht die Neuheiten von 0.29.2 bis 0.30.0.
-        assert_eq!(releases_since("0.28.0", "0.30.0").len(), 6);
-        // Wer 0.29.5 hat, sieht die Suche und den Schneefall.
-        assert_eq!(releases_since("0.29.5", "0.30.0").len(), 2);
+        let few = releases_since("0.27.0", "0.30.1");
+        assert_eq!(few.len(), 9);
+        assert_eq!(few[0].version, "0.30.1");
+        assert!(releases_since("0.30.1", "0.30.1").is_empty());
+        // Wer 0.28.0 hat, sieht die Neuheiten von 0.29.2 bis 0.30.1.
+        assert_eq!(releases_since("0.28.0", "0.30.1").len(), 7);
+        // Wer 0.29.5 hat, sieht die Suche, den Schneefall und die neue Vorschau.
+        assert_eq!(releases_since("0.29.5", "0.30.1").len(), 3);
         // Ältere Stände zählen nur bis zur eigenen Version.
         assert_eq!(releases_since("0.29.5", "0.29.6").len(), 1);
     }

@@ -956,3 +956,19 @@ Der Eintrag für 0.29.5 fehlte in `intro.rs` (der Test `newest_entry_matches_car
 ### Prüfstand
 **Nicht kompiliert und nicht getestet** (in dieser Sitzung gab es kein Rust). Syntax aller geänderten Dateien mit tree-sitter-rust geprüft: keine Fehler. Zuerst `cargo test` und `cargo build --release`. Annahmen, die nur der Compiler bestätigt: `InputState::stable_dt` (f32), `Painter::line_segment` mit `Stroke`, `Pos2 ± Vec2`. **Auf Windows prüfen:** (1) Fenster öffnen: Flocken fallen von oben nach unten, hinter den Karten. (2) System → Schneefall → Schalter aus: Schnee weg, Tab Leistung zeigt wieder ≈ 1 Bild/s. (3) Schalter an, anderes Fenster anklicken: Schnee bleibt stehen. (4) Neustart: der Zustand des Schalters bleibt. (5) Suche (Strg+F) „Schnee“/„snow“ findet die Einstellungen.
 
+## Vorschau der Cursor-Pakete links (Version 0.30.1)
+
+**Wunsch:** Die Vorschau der Cursor-Pakete soll auf der linken Seite stehen und die erste normale Vorschau (Übergangs-Bühne) ersetzen.
+**Basis:** 0.30.0. `Cargo.toml`/`Cargo.lock` auf **0.30.1** (Tag `v0.30.1`), `CHANGELOG`-Eintrag, Test `releases_since_filters` auf 0.30.1 angepasst, Rundgang-Schritt „Vorschau der Cursor“ (statt „Vorschau und Von/Nach“).
+
+### Verhalten
+- `draw_left` zeigt oben jetzt `draw_pack_stage`: Gruppe „Vorschau“ mit Paketname und Hinweis („aktiv“ / „unter der Maus“) und dem Cursor-Raster (`pack_preview_grid`, feste Höhe über `pack_preview_height`, damit nichts springt).
+- Welches Paket: `pack_preview_target`: im Tab **Pakete** das Paket unter der Maus (`pack_hover`, wird von den Kacheln in `tab_packs` gesetzt, ein Bild Verzögerung), sonst das aktive (`zip_path`). In anderen Tabs wird `pack_hover` ignoriert.
+- Aus `tab_packs` ist der alte „Vorschau“-Kasten entfernt (Kacheln und Hover-Logik bleiben).
+- Paketliste und Vorschaubilder werden jetzt auch außerhalb des Pakete-Tabs geladen (`reload_packs`/`start_pack_thumbs` in `draw_pack_stage`), im Hintergrund-Thread, aus der `.thumbs`-Zwischenspeicherdatei.
+- **Die Übergangs-Bühne** (`morph_stage_visible()` = Tab Effekte oder Physik) bleibt nur dort, weil man dort die Wirkung der Einstellungen (Schatten, Glühen, Bewegungsunschärfe, Physik) sehen muss. Nur dann gehört auch die Gruppe „Übergang“ (Von/Nach, Kreis, Abspielen) dazu. Ohne Paket (`entries` leer) steht die Gruppe mit „Pakete herunterladen“ weiterhin in jedem Tab. `ensure_pair_loaded`/`render` laufen nur noch bei sichtbarer Bühne (spart CPU in den anderen Tabs).
+- Die Einstellungen „Von/Nach/Kreis“ stehen nicht im Suchindex (nicht in `tab_*`-Funktionen), die Suche zeigt also nie auf eine versteckte Zeile.
+
+### Prüfstand
+**Nicht kompiliert und nicht getestet** (kein Rust in der Sitzung). Syntax mit tree-sitter-rust geprüft. Zuerst `cargo test` und `cargo build --release`. **Auf Windows prüfen:** (1) Tab Cursor: links das Cursor-Raster des aktiven Pakets. (2) Tab Pakete: Maus über eine Kachel, Vorschau links wechselt, „unter der Maus“; Maus weg: wieder das aktive Paket. (3) Tab Effekte/Physik: Übergangs-Bühne und Von/Nach wie bisher. (4) Fenster schmaler als 900 px: Vorschau steht über den Tabs.
+

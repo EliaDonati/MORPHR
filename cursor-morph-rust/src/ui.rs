@@ -734,7 +734,7 @@ fn pack_preview_grid(ui: &mut egui::Ui, thumbs: Option<&Vec<PackThumbTex>>, show
         Some(list) if !list.is_empty() => list,
         other => {
             let text = if !shown {
-                "Fahre mit der Maus über ein Paket, um seine Cursor zu sehen."
+                "Wähle ein Cursor-Paket, um seine Cursor zu sehen."
             } else if other.is_none() {
                 "Vorschau wird geladen …"
             } else {
@@ -1101,7 +1101,8 @@ impl eframe::App for CursorApp {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    if !self.live_enabled {
+                    // Die Übergangs-Vorschau wird nur berechnet, solange sie sichtbar ist.
+                    if !self.live_enabled && self.morph_stage_visible() {
                         self.ensure_pair_loaded();
                         if self.pair_loader.is_none() {
                             self.render(&ctx);
@@ -1600,8 +1601,73 @@ impl CursorApp {
         });
     }
 
+    /// Die Übergangs-Vorschau (Von → Nach) steht nur in den Tabs, in denen man ihre Wirkung
+    /// braucht. Sonst zeigt die linke Seite die Cursor des Pakets.
+    fn morph_stage_visible(&self) -> bool {
+        matches!(self.tab, Tab::Effects | Tab::Physics)
+    }
+
+    /// Welches Paket die Vorschau zeigt: im Pakete-Tab das unter der Maus, sonst das aktive.
+    /// Rückgabe: Pfad, Name und Hinweis („aktiv“ / „unter der Maus“).
+    fn pack_preview_target(&self) -> Option<(PathBuf, String, Option<(&'static str, Color32)>)> {
+        let listed = |path: &PathBuf| self.packs.iter().find(|pack| pack.path == *path);
+        let hover = if self.tab == Tab::Packs {
+            self.pack_hover.clone().filter(|path| listed(path).is_some())
+        } else {
+            None
+        };
+        let active = self.zip_path.clone().filter(|path| listed(path).is_some());
+        let path = hover.clone().or_else(|| active.clone())?;
+        let name = listed(&path).map(|pack| pack.name.clone()).unwrap_or_default();
+        let note = if active.as_ref() == Some(&path) {
+            Some(("aktiv", MINT))
+        } else if hover.as_ref() == Some(&path) {
+            Some(("unter der Maus", AMBER))
+        } else {
+            None
+        };
+        Some((path, name, note))
+    }
+
+    /// Vorschau oben links: alle Cursor des Pakets als Raster. Der Kasten hat immer dieselbe
+    /// Höhe (sonst sprängen die Karten darunter, wenn man im Pakete-Tab das Paket wechselt).
+    fn draw_pack_stage(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        if !self.packs_loaded {
+            self.reload_packs(&ctx);
+        } else {
+            self.start_pack_thumbs(&ctx);
+        }
+        let target = self.pack_preview_target();
+        let most = self
+            .packs
+            .iter()
+            .filter_map(|pack| self.pack_thumbs.get(&pack.path))
+            .map(|list| list.len())
+            .max()
+            .unwrap_or(0);
+        group(ui, |ui| {
+            let height = pack_preview_height(ui.available_width(), most);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Vorschau").strong().color(TEXT));
+                if let Some((_, name, note)) = &target {
+                    ui.label(RichText::new(fit_text(ui, name, 15.0, 260.0)).color(TEXT_DIM));
+                    if let Some((text, color)) = note {
+                        ui.label(RichText::new(*text).small().color(*color));
+                    }
+                }
+            });
+            let thumbs = target.as_ref().and_then(|(path, _, _)| self.pack_thumbs.get(path));
+            pack_preview_grid(ui, thumbs, target.is_some(), height);
+        });
+    }
+
     fn draw_left(&mut self, ui: &mut egui::Ui, _fx: &Fx) {
-        // ---- Bühne: große Vorschau des Übergangs
+        // ---- Vorschau oben links: die Cursor des Pakets. Nur in den Tabs Effekte und Physik bleibt
+        // die Übergangs-Bühne, weil man dort die Wirkung der Einstellungen sehen muss.
+        if !self.morph_stage_visible() {
+            self.draw_pack_stage(ui);
+        } else {
         let stage_width = ui.available_width();
         let stage_height = (stage_width * 0.66).clamp(230.0, 400.0);
         let (stage, _) =
@@ -1671,10 +1737,12 @@ impl CursorApp {
                 painter.circle_filled(head, 3.5, Color32::WHITE.gamma_multiply(0.9 * strength));
             }
         }
+        }
 
         // ---- Übergang wählen
         let mut swap = false;
         let mut play = false;
+        if self.entries.is_empty() || self.morph_stage_visible() {
         group(ui, |ui| {
             if self.entries.is_empty() {
                 ui.label(
@@ -1718,6 +1786,7 @@ impl CursorApp {
                 play = action(&mut columns[1], "Übergang abspielen", Look::Primary, 42.0).clicked();
             });
         });
+        }
         if swap {
             std::mem::swap(&mut self.source, &mut self.target);
         }
@@ -2613,71 +2682,20 @@ impl CursorApp {
         let mut switch_to: Option<PathBuf> = None;
         let mut remove: Option<PathBuf> = None;
         let mut add = false;
-        // Die Vorschau steht über den Kacheln, die Kacheln wissen aber erst beim Zeichnen, ob die
-        // Maus darüber ist. Darum gilt hier der Stand des letzten Bildes und am Ende wird bei
-        // Änderung neu gezeichnet (ein Bild Verzögerung, nicht sichtbar).
-        let shown_path: Option<PathBuf> = self
-            .pack_hover
-            .clone()
-            .filter(|path| packs.iter().any(|pack| pack.path == *path))
-            .or_else(|| active.clone().filter(|path| packs.iter().any(|pack| pack.path == *path)));
+        // Die Vorschau der Cursor steht links (`draw_pack_stage`) und zeigt das Paket unter der Maus.
+        // Welche Kachel die Maus trifft, wissen wir erst beim Zeichnen: Bei Änderung wird am Ende
+        // neu gezeichnet (ein Bild Verzögerung, nicht sichtbar).
         let mut hovered_now: Option<PathBuf> = None;
         group(ui, |ui| {
             title(ui, "Cursor-Pakete");
             hint(
                 ui,
-                "Jedes Paket ist ein ZIP mit Cursors (.ani, .cur, .ico, .png). MORPHR speichert eine Kopie (die Originale kannst du löschen) und merkt sich das gewählte Paket auch für den Autostart. Ein Klick auf eine Kachel wechselt das Paket; läuft Live-Morph, wird es mit den neuen Cursorn automatisch neu angewendet.",
+                "Jedes Paket ist ein ZIP mit Cursors (.ani, .cur, .ico, .png). MORPHR speichert eine Kopie (die Originale kannst du löschen) und merkt sich das gewählte Paket auch für den Autostart. Ein Klick auf eine Kachel wechselt das Paket; läuft Live-Morph, wird es mit den neuen Cursorn automatisch neu angewendet. Fährst du mit der Maus über eine Kachel, zeigt die Vorschau links die Cursor dieses Pakets.",
             );
             ui.add_space(4.0);
             if packs.is_empty() {
                 hint(ui, "Noch keine Pakete gespeichert. Lade unten ein Paket herunter oder füge dein eigenes ZIP hinzu.");
             } else {
-                // Die Vorschau hat immer denselben Platz (auch ohne Auswahl und beim Laden). Wechselte der
-                // Platz, schöbe sie beim Darüberfahren die Kacheln nach unten, die Maus wäre nicht mehr
-                // auf der Kachel, die Vorschau verschwände wieder usw.
-                let most = packs
-                    .iter()
-                    .filter_map(|pack| self.pack_thumbs.get(&pack.path))
-                    .map(|list| list.len())
-                    .max()
-                    .unwrap_or(0);
-                let preview_height = pack_preview_height(ui.available_width(), most);
-                let (shown_name, note) = match &shown_path {
-                    Some(path) => {
-                        let hovering = self.pack_hover.as_ref() == Some(path);
-                        let is_active_shown = active.as_ref() == Some(path);
-                        let name = packs
-                            .iter()
-                            .find(|pack| pack.path == *path)
-                            .map(|pack| pack.name.clone())
-                            .unwrap_or_default();
-                        let note = if hovering && !is_active_shown {
-                            Some(("unter der Maus", AMBER))
-                        } else if is_active_shown {
-                            Some(("aktiv", MINT))
-                        } else {
-                            None
-                        };
-                        (name, note)
-                    }
-                    None => (String::new(), None),
-                };
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Vorschau").strong().color(TEXT));
-                    if !shown_name.is_empty() {
-                        ui.label(RichText::new(fit_text(ui, &shown_name, 15.0, 260.0)).color(TEXT_DIM));
-                    }
-                    if let Some((text, color)) = note {
-                        ui.label(RichText::new(text).small().color(color));
-                    }
-                });
-                pack_preview_grid(
-                    ui,
-                    shown_path.as_ref().and_then(|path| self.pack_thumbs.get(path)),
-                    shown_path.is_some(),
-                    preview_height,
-                );
-                ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
                     for pack in &packs {

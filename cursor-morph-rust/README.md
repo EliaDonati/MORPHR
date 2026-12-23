@@ -87,6 +87,10 @@ Ein offenes Fenster zeichnet im Ruhezustand nur noch etwa einmal pro Sekunde. Da
 
 Schneeflocken fallen hinter den Karten durchs Fenster; nahe Flocken sind größer und schneller als ferne. Unter **System → Schneefall** lässt er sich **ausschalten** (dann wird nichts gezeichnet und nichts angefordert) und Menge sowie Tempo einstellen. Der Schnee bewegt sich nur, solange das Fenster im Vordergrund ist (dabei etwa 30 Bilder pro Sekunde, im Tab Leistung zu sehen); im Hintergrund oder minimiert steht er still und kostet nichts.
 
+## Vorschau der Cursor-Pakete links (0.30.1)
+
+Oben links zeigt die Vorschau jetzt alle Cursor des gewählten Cursor-Pakets als Raster. Im Tab **Pakete** wechselt sie, sobald du mit der Maus über ein anderes Paket fährst (Hinweis „aktiv“ oder „unter der Maus“). Die frühere Übergangs-Vorschau (Von → Nach, „Übergang abspielen“) gibt es nur noch in den Tabs **Effekte** und **Physik**, wo man die Wirkung von Schatten, Glühen, Unschärfe und Physik sehen muss; in den anderen Tabs wird sie nicht mehr berechnet.
+
 ## Tray-Menü, Profile und Klick-Wellen (neu)
 
 ### Tray-Menü
