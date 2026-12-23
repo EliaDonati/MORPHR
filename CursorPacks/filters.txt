@@ -48,3 +48,4 @@ Tannenbaum: Cute, Weihnachten
 Teddybear: Cute
 Thunderstorm: Natur
 Halloween2: Gruselig
+Horror2: Gruselig
