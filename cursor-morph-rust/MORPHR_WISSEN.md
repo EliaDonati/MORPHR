@@ -936,3 +936,23 @@ Das in dieser Sitzung zuerst gemeldete Problem „Cursor bei Vollbild unsichtbar
 
 ## Changelog-Nachtrag
 Der Eintrag für 0.29.5 fehlte in `intro.rs` (der Test `newest_entry_matches_cargo_version` wäre rot gewesen). Er steht jetzt neben dem Eintrag für 0.29.6.
+
+## Neu: Schneefall im Hintergrund (Version 0.30.0)
+
+**Wunsch:** Schneeflocken sollen im Hintergrund der App von oben nach unten fallen. Es muss sich ausschalten lassen.
+**Basis:** 0.29.6. `Cargo.toml`/`Cargo.lock` auf **0.30.0** (Tag `v0.30.0`), Eintrag in `CHANGELOG` (`intro.rs`), die Tests `releases_since_filters` an die neue Version angepasst.
+
+### Verhalten
+- Schalter **System → Schneefall → „Schneefall im Hintergrund“** (`snow`, **Default an**). **Aus: `paint_snow` kehrt sofort zurück, es wird nichts gezeichnet und kein Neuzeichnen angefordert** (also keine Zusatzlast). Darunter (nur bei „an“): „Schneeflocken“ (`snow_amount`, 10–200, Default 60) und „Schnee-Tempo“ (`snow_speed`, 0,3–2,5, Default 1,0).
+- Die Flocken fallen hinter dem Inhalt: `paint_snow(ui)` wird in `CentralPanel` vor der `ScrollArea` aufgerufen. Karten (`group`) sind deckend, der Schnee ist also in den Lücken und am Rand sichtbar und scrollt nicht mit.
+- Nahe Flocken: größer (Radius 1,2–6,5 px), schneller, deutlicher; ferne klein und zart. Kleine (< 2,4 px) sind Kreise, größere Eiskristalle (3 Achsen, ab 4,2 px mit Seitenästen).
+- **Last:** bewegt sich nur bei `ui_attentive` (Fenster im Vordergrund, nicht minimiert) und fordert dann alle 33 ms ein Bild an (≈ 30 Bilder/s; Anzeige im Tab Leistung). Im Hintergrund/minimiert bleiben die Flocken stehen, ohne Neuzeichnen. Schnee ist unabhängig von „Dauer-Animationen im Fenster“ (`ui_ambient`) und von „Animationen“.
+
+### Einbau
+- `src/snow.rs` neu (reine std-Logik, 6 Tests): `Snow { flakes, rng, time }`, `Flake`, `set_count`, `update(dt, speed)` (dt und Tempo werden begrenzt, NaN/negativ harmlos), `position` (mit seitlichem Schwingen). Positionen sind Anteile der Fenstergröße. Eigener xorshift-Zufall mit festem Startwert, kein Zusatz-Crate.
+- `config.rs`: `snow`, `snow_amount`, `snow_speed` (`settings.ini`), geklemmt, kaputte Werte → Standard. **Nicht Teil von Profilen** (Präfix `snow` in `is_profile_foreign_key`), also auch nicht in Export/Import. Test `snow_default_on_can_be_switched_off_and_stays_out_of_profiles`.
+- `main.rs`: Felder `snow_on/snow_amount/snow_speed/snow`, `apply_config`, `current_config`. `ui.rs`: `paint_snow`, Gruppe „Schneefall“. `settingsearch.rs`: vier Einträge (Gruppe, Schalter, zwei Regler) mit Suchwörtern in allen fünf Sprachen; der Test `index_matches_ui_source` verlangt, dass Beschriftung und Hilfetext wörtlich in `ui.rs` stehen.
+
+### Prüfstand
+**Nicht kompiliert und nicht getestet** (in dieser Sitzung gab es kein Rust). Syntax aller geänderten Dateien mit tree-sitter-rust geprüft: keine Fehler. Zuerst `cargo test` und `cargo build --release`. Annahmen, die nur der Compiler bestätigt: `InputState::stable_dt` (f32), `Painter::line_segment` mit `Stroke`, `Pos2 ± Vec2`. **Auf Windows prüfen:** (1) Fenster öffnen: Flocken fallen von oben nach unten, hinter den Karten. (2) System → Schneefall → Schalter aus: Schnee weg, Tab Leistung zeigt wieder ≈ 1 Bild/s. (3) Schalter an, anderes Fenster anklicken: Schnee bleibt stehen. (4) Neustart: der Zustand des Schalters bleibt. (5) Suche (Strg+F) „Schnee“/„snow“ findet die Einstellungen.
+

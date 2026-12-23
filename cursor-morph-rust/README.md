@@ -83,6 +83,10 @@ Im Tab **Apps** legst du Regeln fest, z. B. „in `krita.exe` Profil *Präzision
 
 Ein offenes Fenster zeichnet im Ruhezustand nur noch etwa einmal pro Sekunde. Das pulsierende „LIVE“ und die animierte Cursor-Vorschau sind jetzt ein Schalter (**System → Oberfläche → Dauer-Animationen im Fenster**, standardmäßig aus) und laufen nur, solange das Fenster im Vordergrund ist. Im Tab **Leistung** zeigt „Fenster zeichnet gerade … Bilder pro Sekunde“, wie viel das Fenster arbeitet.
 
+## Schneefall im Hintergrund (0.30.0)
+
+Schneeflocken fallen hinter den Karten durchs Fenster; nahe Flocken sind größer und schneller als ferne. Unter **System → Schneefall** lässt er sich **ausschalten** (dann wird nichts gezeichnet und nichts angefordert) und Menge sowie Tempo einstellen. Der Schnee bewegt sich nur, solange das Fenster im Vordergrund ist (dabei etwa 30 Bilder pro Sekunde, im Tab Leistung zu sehen); im Hintergrund oder minimiert steht er still und kostet nichts.
+
 ## Tray-Menü, Profile und Klick-Wellen (neu)
 
 ### Tray-Menü

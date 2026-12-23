@@ -35,6 +35,7 @@ mod loading;
 mod packdl;
 mod packs;
 mod settingsearch;
+mod snow;
 mod tray;
 mod ui;
 mod update;
@@ -973,6 +974,11 @@ struct CursorApp {
     ui_animations: bool,
     /// Dauer-Animationen im offenen Fenster erlaubt (Standard aus).
     ui_ambient: bool,
+    /// Schneefall im Fensterhintergrund: Schalter, Menge, Tempo und der Zustand der Flocken.
+    snow_on: bool,
+    snow_amount: f32,
+    snow_speed: f32,
+    snow: snow::Snow,
     /// Das Fenster ist sichtbar und im Vordergrund (nicht minimiert, nicht im Hintergrund).
     ui_attentive: bool,
     /// Zähler für „Fenster-Bilder pro Sekunde“ (Leistung-Tab).
@@ -1135,6 +1141,10 @@ impl Default for CursorApp {
             loading_screen: true,
             ui_animations: true,
             ui_ambient: false,
+            snow_on: true,
+            snow_amount: snow::DEFAULT_AMOUNT,
+            snow_speed: snow::DEFAULT_SPEED,
+            snow: snow::Snow::new(snow::DEFAULT_AMOUNT as usize),
             ui_attentive: true,
             ui_frames: 0,
             ui_frame_since: Instant::now(),
@@ -3350,6 +3360,9 @@ impl CursorApp {
         self.loading_screen = config.loading_screen;
         self.ui_animations = config.ui_animations;
         self.ui_ambient = config.ui_ambient;
+        self.snow_on = config.snow;
+        self.snow_amount = config.snow_amount;
+        self.snow_speed = config.snow_speed;
         self.update_check = config.update_check;
         self.intro_seen = config.intro_seen.clone();
         self.app_rules_enabled = config.app_rules_enabled;
@@ -3384,6 +3397,9 @@ impl CursorApp {
             loading_screen: self.loading_screen,
             ui_animations: self.ui_animations,
             ui_ambient: self.ui_ambient,
+            snow: self.snow_on,
+            snow_amount: self.snow_amount,
+            snow_speed: self.snow_speed,
             update_check: self.update_check,
             intro_seen: self.intro_seen.clone(),
             loading_delay_ms: self.loading_delay_ms,

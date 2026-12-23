@@ -1096,6 +1096,8 @@ impl eframe::App for CursorApp {
                 ui.set_opacity(ease_out_cubic(since_start / 0.4));
                 ctx.request_repaint();
             }
+            // Schneefall hinter dem Inhalt (Schalter: System → Schneefall).
+            self.paint_snow(ui);
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -1210,6 +1212,61 @@ impl CursorApp {
     }
 
     /// Rundgang (erster Start) oder Neuheiten (nach Update) als Karte oben im Fenster.
+    /// Schneefall im Hintergrund. Aus: es wird nichts gezeichnet und nichts angefordert.
+    /// Bewegt sich nur, solange das Fenster im Vordergrund ist (sonst stehen die Flocken still,
+    /// ohne neues Zeichnen). Dabei etwa 30 Bilder pro Sekunde.
+    fn paint_snow(&mut self, ui: &egui::Ui) {
+        if !self.snow_on {
+            return;
+        }
+        let ctx = ui.ctx().clone();
+        let count = self.snow_amount.round().max(0.0) as usize;
+        if self.snow.len() != count {
+            self.snow.set_count(count);
+        }
+        if self.ui_attentive {
+            let dt = ctx.input(|i| i.stable_dt).clamp(0.0, 0.1);
+            self.snow.update(dt, self.snow_speed);
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        // Der Seitenrand (20 px) gehört mit zum Hintergrund.
+        let rect = ui.max_rect().expand(20.0);
+        let painter = ui.painter_at(rect);
+        let third = std::f32::consts::FRAC_PI_3;
+        for flake in self.snow.flakes() {
+            let (nx, ny) = self.snow.position(flake);
+            let pos = egui::pos2(rect.left() + nx * rect.width(), rect.top() + ny * rect.height());
+            if !rect.expand(8.0).contains(pos) {
+                continue;
+            }
+            let color = Color32::from_rgba_unmultiplied(232, 242, 255, (flake.alpha * 255.0) as u8);
+            let r = flake.radius;
+            if r < 2.4 {
+                painter.circle_filled(pos, r, color);
+                continue;
+            }
+            // Eiskristall: drei Achsen, bei großen Flocken mit kleinen Seitenästen.
+            let stroke = egui::Stroke::new((r * 0.22).max(1.0), color);
+            for k in 0..3 {
+                let a = flake.angle + k as f32 * third;
+                let d = egui::vec2(a.cos(), a.sin()) * r;
+                painter.line_segment([pos - d, pos + d], stroke);
+            }
+            if r >= 4.2 {
+                let thin = egui::Stroke::new(1.0, color);
+                for k in 0..6 {
+                    let a = flake.angle + k as f32 * third;
+                    let base = pos + egui::vec2(a.cos(), a.sin()) * (r * 0.58);
+                    for side in [-1.05f32, 1.05] {
+                        let b = a + side;
+                        painter.line_segment([base, base + egui::vec2(b.cos(), b.sin()) * (r * 0.32)], thin);
+                    }
+                }
+            }
+            painter.circle_filled(pos, r * 0.16, color);
+        }
+    }
+
     fn draw_intro(&mut self, ui: &mut egui::Ui) {
         let mode = self.intro.clone();
         match mode {
@@ -3376,6 +3433,38 @@ impl CursorApp {
                 "Dauer-Animationen im Fenster",
                 "Pulsierendes „LIVE“ und animierte Cursor in der Vorschau. Jedes Bild zeichnet das ganze Fenster neu und belastet die Grafikkarte. Aus (empfohlen): im Ruhezustand zeichnet das Fenster kaum etwas.",
             );
+        });
+
+        group(ui, |ui| {
+            title(ui, "Schneefall");
+            switch_row(
+                ui,
+                &mut self.snow_on,
+                "Schneefall im Hintergrund",
+                "Schneeflocken fallen hinter den Karten durchs Fenster. Sie bewegen sich nur, solange das Fenster im Vordergrund ist, und zeichnen es dabei etwa 30-mal pro Sekunde neu. Aus: kein Schnee und keine zusätzliche Last.",
+            );
+            if self.snow_on {
+                slider_f32(
+                    ui,
+                    "Schneeflocken",
+                    "Wie viele Flocken gleichzeitig zu sehen sind. Weniger Flocken sparen etwas Grafikkarte.",
+                    &mut self.snow_amount,
+                    10.0..=200.0,
+                    1.0,
+                    "",
+                    0,
+                );
+                slider_f32(
+                    ui,
+                    "Schnee-Tempo",
+                    "Wie schnell die Flocken fallen. Kleiner Wert: ruhiger Schnee.",
+                    &mut self.snow_speed,
+                    0.3..=2.5,
+                    0.05,
+                    "×",
+                    2,
+                );
+            }
         });
 
         group(ui, |ui| {

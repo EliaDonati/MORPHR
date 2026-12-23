@@ -159,6 +159,10 @@ pub struct Config {
     /// Dauer-Animationen im offenen Fenster (pulsierendes „LIVE“, animierte Cursor-Vorschau).
     /// Aus (Standard) = das Fenster zeichnet im Ruhezustand kaum etwas und schont die Grafikkarte.
     pub ui_ambient: bool,
+    /// Schneefall im Fensterhintergrund, Menge (Flocken) und Tempo (Faktor).
+    pub snow: bool,
+    pub snow_amount: f32,
+    pub snow_speed: f32,
     /// Beim Start auf GitHub nach einer neueren Version suchen (nur die Versionsnummer wird abgefragt).
     pub update_check: bool,
     /// Letzte Version, für die Rundgang/Neuheiten gezeigt wurden (leer = noch nie).
@@ -193,6 +197,9 @@ impl Default for Config {
             loading_screen: true,
             ui_animations: true,
             ui_ambient: false,
+            snow: true,
+            snow_amount: crate::snow::DEFAULT_AMOUNT,
+            snow_speed: crate::snow::DEFAULT_SPEED,
             update_check: true,
             intro_seen: String::new(),
             loading_delay_ms: 150.0,
@@ -300,6 +307,9 @@ impl Config {
         add("loading_screen", self.loading_screen.to_string());
         add("ui_animations", self.ui_animations.to_string());
         add("ui_ambient", self.ui_ambient.to_string());
+        add("snow", self.snow.to_string());
+        add("snow_amount", self.snow_amount.to_string());
+        add("snow_speed", self.snow_speed.to_string());
         add("update_check", self.update_check.to_string());
         add("intro_seen", self.intro_seen.clone());
         add("loading_delay_ms", self.loading_delay_ms.to_string());
@@ -411,6 +421,9 @@ impl Config {
                 "loading_screen" => c.loading_screen = b().unwrap_or(c.loading_screen),
                 "ui_animations" => c.ui_animations = b().unwrap_or(c.ui_animations),
                 "ui_ambient" => c.ui_ambient = b().unwrap_or(c.ui_ambient),
+                "snow" => c.snow = b().unwrap_or(c.snow),
+                "snow_amount" => c.snow_amount = f().unwrap_or(c.snow_amount),
+                "snow_speed" => c.snow_speed = f().unwrap_or(c.snow_speed),
                 "update_check" => c.update_check = b().unwrap_or(c.update_check),
                 "intro_seen" => c.intro_seen = v.trim().to_owned(),
                 "loading_delay_ms" => c.loading_delay_ms = f().unwrap_or(c.loading_delay_ms),
@@ -479,6 +492,8 @@ impl Config {
         c.anim_speed = c.anim_speed.clamp(0.1, 4.0);
         c.fps = c.fps.clamp(30, 240);
         c.loading_delay_ms = c.loading_delay_ms.clamp(0.0, 1000.0);
+        c.snow_amount = c.snow_amount.clamp(crate::snow::MIN_AMOUNT, crate::snow::MAX_AMOUNT);
+        c.snow_speed = c.snow_speed.clamp(crate::snow::MIN_SPEED, crate::snow::MAX_SPEED);
         // Regeln in der Reihenfolge ihrer Nummern; ein Programm zählt nur einmal (die erste Regel).
         rule_slots.sort_by_key(|(index, _)| *index);
         for (_, rule) in rule_slots {
@@ -513,7 +528,7 @@ impl Default for Profile {
 
 /// Schlüssel der Einstellungsdatei, die *nicht* zu einem Profil gehören.
 fn is_profile_foreign_key(key: &str) -> bool {
-    key.starts_with("hotkey") || key.starts_with("app_rule") || matches!(key, "source" | "target" | "zip_path" | "loop_preview" | "watchdog" | "eco_mode" | "fullscreen_mode" | "loading_screen" | "loading_delay_ms" | "ui_animations" | "ui_ambient" | "update_check" | "intro_seen")
+    key.starts_with("hotkey") || key.starts_with("app_rule") || key.starts_with("snow") || matches!(key, "source" | "target" | "zip_path" | "loop_preview" | "watchdog" | "eco_mode" | "fullscreen_mode" | "loading_screen" | "loading_delay_ms" | "ui_animations" | "ui_ambient" | "update_check" | "intro_seen")
 }
 
 impl Profile {
@@ -1068,6 +1083,31 @@ mod tests {
         assert!(!Config::from_text(&c.to_text()).update_check);
         assert!(Config::from_text("update_check=vielleicht").update_check);
         assert!(!Profile::default().to_text().contains("update_check"));
+    }
+
+    #[test]
+    fn snow_default_on_can_be_switched_off_and_stays_out_of_profiles() {
+        let c = Config::default();
+        assert!(c.snow, "Schneefall ist standardmäßig an");
+        assert_eq!((c.snow_amount, c.snow_speed), (60.0, 1.0));
+        // Ausschalten wird gespeichert und beim Start wieder gelesen.
+        let mut off = Config::default();
+        off.snow = false;
+        assert!(off.to_text().contains("snow=false"));
+        assert!(!Config::from_text(&off.to_text()).snow);
+        // Fehlt der Eintrag oder ist er kaputt, bleibt der Standard.
+        assert!(Config::from_text("").snow);
+        assert!(Config::from_text("snow=vielleicht").snow);
+        // Menge und Tempo werden begrenzt, Unsinn wird ignoriert.
+        let wild = Config::from_text("snow_amount=99999\nsnow_speed=-4\n");
+        assert_eq!((wild.snow_amount, wild.snow_speed), (200.0, 0.3));
+        let junk = Config::from_text("snow_amount=NaN\nsnow_speed=abc\n");
+        assert_eq!((junk.snow_amount, junk.snow_speed), (60.0, 1.0));
+        let low = Config::from_text("snow_amount=1\n");
+        assert_eq!(low.snow_amount, 10.0);
+        // Nie in Profilen und damit auch nicht in Export/Import.
+        assert!(!Profile::default().to_text().contains("snow"));
+        assert!(import_profile_text("snow=false\nsnow_amount=50").is_err());
     }
 
     #[test]

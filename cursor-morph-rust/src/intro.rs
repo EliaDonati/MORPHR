@@ -12,6 +12,15 @@ pub struct Release {
 /// Neueste Version zuerst. Bei jeder neuen Version hier oben einen Eintrag ergänzen.
 pub const CHANGELOG: &[Release] = &[
     Release {
+        version: "0.30.0",
+        title: "Schneefall im Hintergrund",
+        items: &[
+            "Schneeflocken fallen hinter den Karten durchs Fenster, große nahe Flocken fallen schneller als kleine ferne",
+            "Unter System → Schneefall kannst du ihn ausschalten und Menge und Tempo einstellen",
+            "Der Schnee bewegt sich nur, solange das Fenster im Vordergrund ist; ausgeschaltet kostet er nichts",
+        ],
+    },
+    Release {
         version: "0.29.6",
         title: "Einstellungen durchsuchen",
         items: &[
@@ -311,15 +320,17 @@ mod tests {
 
     #[test]
     fn releases_since_filters() {
-        let all = releases_since("0.0.0", "0.29.6");
+        let all = releases_since("0.0.0", "0.30.0");
         assert_eq!(all.len(), CHANGELOG.len());
-        let few = releases_since("0.27.0", "0.29.6");
-        assert_eq!(few.len(), 7);
-        assert_eq!(few[0].version, "0.29.6");
-        assert!(releases_since("0.29.6", "0.29.6").is_empty());
-        // Wer 0.28.0 hat, sieht die Neuheiten von 0.29.2 bis 0.29.6.
-        assert_eq!(releases_since("0.28.0", "0.29.6").len(), 5);
-        // Wer 0.29.5 hat, sieht nur die Suche.
+        let few = releases_since("0.27.0", "0.30.0");
+        assert_eq!(few.len(), 8);
+        assert_eq!(few[0].version, "0.30.0");
+        assert!(releases_since("0.30.0", "0.30.0").is_empty());
+        // Wer 0.28.0 hat, sieht die Neuheiten von 0.29.2 bis 0.30.0.
+        assert_eq!(releases_since("0.28.0", "0.30.0").len(), 6);
+        // Wer 0.29.5 hat, sieht die Suche und den Schneefall.
+        assert_eq!(releases_since("0.29.5", "0.30.0").len(), 2);
+        // Ältere Stände zählen nur bis zur eigenen Version.
         assert_eq!(releases_since("0.29.5", "0.29.6").len(), 1);
     }
 }
