@@ -13,8 +13,11 @@ pub struct Release {
 pub const CHANGELOG: &[Release] = &[
     Release {
         version: "0.30.3",
-        title: "Paket-Suche",
-        items: &["Neues Suchfeld im Tab „Pakete“: filtert deine Pakete und die Liste zum Herunterladen"],
+        title: "Paket-Suche und Ordner",
+        items: &[
+            "Neues Suchfeld im Tab „Pakete“: filtert deine Pakete und die Liste zum Herunterladen",
+            "Eigene Ordner für deine Cursor-Pakete: Ordner anlegen und Pakete mit „In Ordner“ hineinschieben, um sie zu ordnen",
+        ],
     },
     Release {
         version: "0.30.2",

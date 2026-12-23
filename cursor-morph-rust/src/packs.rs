@@ -31,6 +31,8 @@ pub struct PackInfo {
     pub name: String,
     pub path: PathBuf,
     pub size: u64,
+    /// Unterordner der Bibliothek, in dem das Paket liegt (leer = Hauptordner).
+    pub folder: String,
 }
 
 /// Ein Vorschaubild (RGBA, nicht vormultipliziert).
@@ -87,9 +89,8 @@ pub fn thumb_path(zip: &Path) -> PathBuf {
     zip.with_extension("thumbs")
 }
 
-/// Alle Pakete im Ordner, alphabetisch (ohne Rücksicht auf Groß-/Kleinschreibung).
-pub fn list_packs(dir: &Path) -> Vec<PackInfo> {
-    let mut packs: Vec<PackInfo> = std::fs::read_dir(dir)
+fn zips_in(dir: &Path, folder: &str) -> Vec<PackInfo> {
+    std::fs::read_dir(dir)
         .map(|entries| {
             entries
                 .filter_map(|entry| entry.ok())
@@ -103,14 +104,126 @@ pub fn list_packs(dir: &Path) -> Vec<PackInfo> {
                         return None;
                     }
                     let name = path.file_stem()?.to_string_lossy().into_owned();
-                    Some(PackInfo { name, path, size: meta.len() })
+                    Some(PackInfo { name, path, size: meta.len(), folder: folder.to_owned() })
                 })
-                .take(MAX_PACKS)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Namen der Unterordner der Bibliothek (eine Ebene), alphabetisch.
+pub fn list_folders(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .filter(|entry| entry.metadata().is_ok_and(|m| m.is_dir()))
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| !name.starts_with('.'))
                 .collect()
         })
         .unwrap_or_default();
+    out.sort_by_key(|name| name.to_lowercase());
+    out
+}
+
+/// Alle Pakete der Bibliothek: Hauptordner und Unterordner (eine Ebene), alphabetisch
+/// (ohne Rücksicht auf Groß-/Kleinschreibung).
+pub fn list_packs(dir: &Path) -> Vec<PackInfo> {
+    let mut packs = zips_in(dir, "");
+    for folder in list_folders(dir) {
+        packs.extend(zips_in(&dir.join(&folder), &folder));
+    }
+    packs.truncate(MAX_PACKS);
     packs.sort_by_key(|pack| pack.name.to_lowercase());
     packs
+}
+
+/// Liegt die Datei im Hauptordner oder in einem Unterordner der Bibliothek?
+pub fn in_library(dir: &Path, path: &Path) -> bool {
+    is_inside(dir, path) || path.parent().and_then(|p| p.parent()).is_some_and(|grand| same_dir(grand, dir))
+}
+
+/// Legt einen Unterordner an. Gibt den (bereinigten) Namen zurück.
+pub fn create_folder(dir: &Path, name: &str) -> Result<String, String> {
+    let clean = sanitize_pack_name(name);
+    if clean.is_empty() {
+        return Err("Bitte einen Ordnernamen eingeben.".to_owned());
+    }
+    if clean.eq_ignore_ascii_case("thumbs") || clean.starts_with('.') {
+        return Err("Dieser Ordnername ist nicht erlaubt.".to_owned());
+    }
+    if list_folders(dir).iter().any(|f| f.eq_ignore_ascii_case(&clean)) {
+        return Err(format!("Den Ordner „{clean}“ gibt es schon."));
+    }
+    std::fs::create_dir_all(dir.join(&clean)).map_err(|e| format!("Ordner nicht erstellbar ({e})"))?;
+    Ok(clean)
+}
+
+/// Löscht einen leeren Unterordner (übrig gebliebene Vorschau-/`.part`-Dateien werden mit entfernt).
+pub fn delete_folder(dir: &Path, name: &str) -> Result<(), String> {
+    if !list_folders(dir).iter().any(|f| f == name) {
+        return Err("Ordner nicht gefunden.".to_owned());
+    }
+    let target = dir.join(name);
+    let entries: Vec<_> = std::fs::read_dir(&target)
+        .map_err(|e| format!("Ordner nicht lesbar ({e})"))?
+        .filter_map(|e| e.ok())
+        .collect();
+    let has_pack = entries
+        .iter()
+        .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) || e.metadata().is_ok_and(|m| m.is_dir()));
+    if has_pack {
+        return Err("Der Ordner ist nicht leer. Verschiebe zuerst die Pakete heraus.".to_owned());
+    }
+    for entry in entries {
+        delete_file(&entry.path());
+    }
+    std::fs::remove_dir(&target).map_err(|e| format!("Ordner nicht löschbar ({e})"))
+}
+
+/// Verschiebt ein Paket (samt Vorschau-Datei) in einen Unterordner (`""` = Hauptordner).
+/// Gleiche Namen in der Bibliothek werden nie überschrieben: Es entsteht „Name (2)“ usw.
+/// Gibt den neuen Pfad zurück.
+pub fn move_pack(dir: &Path, path: &Path, folder: &str) -> Result<PathBuf, String> {
+    if !in_library(dir, path) || !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+        return Err("Dieses Paket liegt nicht in der Bibliothek.".to_owned());
+    }
+    let target_dir = if folder.is_empty() {
+        dir.to_path_buf()
+    } else {
+        if !list_folders(dir).iter().any(|f| f == folder) {
+            return Err("Zielordner nicht gefunden.".to_owned());
+        }
+        dir.join(folder)
+    };
+    if path.parent().is_some_and(|parent| same_dir(parent, &target_dir)) {
+        return Ok(path.to_path_buf());
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let taken: Vec<String> = list_packs(dir)
+        .into_iter()
+        .filter(|p| !same_dir(&p.path, path))
+        .map(|p| p.name.to_lowercase())
+        .collect();
+    let mut name = stem.clone();
+    for n in 2..=99u32 {
+        if !taken.contains(&name.to_lowercase()) && !target_dir.join(format!("{name}.zip")).exists() {
+            break;
+        }
+        name = format!("{stem} ({n})");
+    }
+    let dest = target_dir.join(format!("{name}.zip"));
+    if dest.exists() {
+        return Err("Zu viele Pakete mit gleichem Namen.".to_owned());
+    }
+    std::fs::rename(path, &dest).map_err(|e| format!("Verschieben fehlgeschlagen ({e})"))?;
+    // Die Vorschau-Datei wandert mit; klappt das nicht, wird sie später neu erzeugt.
+    let old_thumbs = thumb_path(path);
+    if old_thumbs.exists() && std::fs::rename(&old_thumbs, thumb_path(&dest)).is_err() {
+        let _ = std::fs::remove_file(&old_thumbs);
+    }
+    Ok(dest)
 }
 
 /// Kopiert ein ZIP in den Paketordner und gibt den Pfad der Kopie zurück.
@@ -121,7 +234,7 @@ pub fn list_packs(dir: &Path) -> Vec<PackInfo> {
 ///   überschrieben (das aktive Paket ist unter Windows geöffnet und ließe sich nicht ersetzen).
 /// - Es wird erst in eine `.part`-Datei kopiert und dann umbenannt: kein halbes Paket bei Abbruch.
 pub fn import_pack(dir: &Path, src: &Path) -> Result<PathBuf, String> {
-    if is_inside(dir, src) {
+    if in_library(dir, src) {
         return Ok(src.to_path_buf());
     }
     let meta = std::fs::metadata(src).map_err(|e| format!("Datei nicht lesbar ({e})"))?;
@@ -177,7 +290,7 @@ fn delete_file(path: &Path) -> bool {
 /// Nur Dateien direkt im Paketordner. Die Vorschau-Datei wird auch dann gelöscht, wenn das ZIP
 /// schon fehlt. Gibt `true` zurück, wenn danach weder ZIP noch Vorschau noch Rest existieren.
 pub fn remove_pack(dir: &Path, path: &Path) -> bool {
-    if !is_inside(dir, path) || !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+    if !in_library(dir, path) || !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
         return false;
     }
     let zip_gone = delete_file(path);
@@ -190,6 +303,14 @@ pub fn remove_pack(dir: &Path, path: &Path) -> bool {
 /// `.part`-Dateien, die länger als eine Stunde liegen (ein Import in Arbeit bleibt unberührt).
 /// Gibt zurück, wie viele Dateien gelöscht wurden.
 pub fn clean_orphans(dir: &Path) -> usize {
+    let mut removed = 0;
+    for folder in list_folders(dir) {
+        removed += clean_orphans_in(&dir.join(folder));
+    }
+    removed + clean_orphans_in(dir)
+}
+
+fn clean_orphans_in(dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -524,5 +645,69 @@ mod tests {
         assert_eq!(thumb_label("07"), "07");
         assert_eq!(thumb_label("Pfeil"), "Pfeil");
         assert!(thumb_label(&"x".repeat(200)).len() <= MAX_LABEL);
+    }
+
+    #[test]
+    fn folders_can_be_created_and_packs_moved() {
+        let dir = temp_dir("folders");
+        std::fs::write(dir.join("Alpha.zip"), b"aaaa").unwrap();
+        std::fs::write(dir.join("Alpha.thumbs"), b"t").unwrap();
+        assert_eq!(create_folder(&dir, " Neon: Packs? ").unwrap(), "Neon Packs");
+        assert!(create_folder(&dir, "neon packs").is_err());
+        assert!(create_folder(&dir, "  ").is_err());
+        assert_eq!(list_folders(&dir), vec!["Neon Packs".to_owned()]);
+
+        let moved = move_pack(&dir, &dir.join("Alpha.zip"), "Neon Packs").unwrap();
+        assert_eq!(moved, dir.join("Neon Packs").join("Alpha.zip"));
+        assert!(moved.exists() && !dir.join("Alpha.zip").exists());
+        assert!(thumb_path(&moved).exists() && !dir.join("Alpha.thumbs").exists());
+        let all = list_packs(&dir);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].folder, "Neon Packs");
+        assert!(in_library(&dir, &moved));
+        assert!(!in_library(&dir, &temp_dir("fremd").join("X.zip")));
+        // Schon dort: nichts passiert.
+        assert_eq!(move_pack(&dir, &moved, "Neon Packs").unwrap(), moved);
+        // Zurück in den Hauptordner.
+        let back = move_pack(&dir, &moved, "").unwrap();
+        assert_eq!(back, dir.join("Alpha.zip"));
+        assert!(move_pack(&dir, &back, "Gibt es nicht").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn moving_never_overwrites_and_keeps_names_unique() {
+        let dir = temp_dir("unique");
+        create_folder(&dir, "A").unwrap();
+        std::fs::write(dir.join("A").join("Same.zip"), b"1").unwrap();
+        std::fs::write(dir.join("Same.zip"), b"22").unwrap();
+        let moved = move_pack(&dir, &dir.join("Same.zip"), "A").unwrap();
+        assert_eq!(moved, dir.join("A").join("Same (2).zip"));
+        assert_eq!(std::fs::read(dir.join("A").join("Same.zip")).unwrap(), b"1");
+        let names: Vec<String> = list_packs(&dir).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, vec!["Same".to_owned(), "Same (2)".to_owned()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_empty_folders_are_deleted_and_removal_works_in_folders() {
+        let dir = temp_dir("delete");
+        create_folder(&dir, "X").unwrap();
+        std::fs::write(dir.join("X").join("P.zip"), b"1").unwrap();
+        std::fs::write(dir.join("X").join("P.thumbs"), b"t").unwrap();
+        assert!(delete_folder(&dir, "X").is_err());
+        assert!(delete_folder(&dir, "Y").is_err());
+        assert!(remove_pack(&dir, &dir.join("X").join("P.zip")));
+        assert!(!dir.join("X").join("P.thumbs").exists());
+        std::fs::write(dir.join("X").join("rest.thumbs"), b"t").unwrap();
+        assert_eq!(clean_orphans(&dir), 1);
+        assert!(delete_folder(&dir, "X").is_ok());
+        assert!(list_folders(&dir).is_empty());
+        // Pakete in Unterordnern gelten als „schon in der Bibliothek“ (nicht erneut kopieren).
+        create_folder(&dir, "Z").unwrap();
+        let inside = dir.join("Z").join("Q.zip");
+        std::fs::write(&inside, b"1").unwrap();
+        assert_eq!(import_pack(&dir, &inside).unwrap(), inside);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

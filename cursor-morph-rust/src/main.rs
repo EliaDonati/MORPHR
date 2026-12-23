@@ -1113,6 +1113,14 @@ struct CursorApp {
     pack_remove_armed: Option<PathBuf>,
     /// Suchfeld im Tab „Pakete“ (filtert Bibliothek und Download-Liste).
     pack_search: String,
+    /// Geöffneter Ordner der Bibliothek (leer = Hauptordner).
+    pack_folder: String,
+    /// Unterordner der Bibliothek.
+    pack_folders: Vec<String>,
+    /// Eingabefeld „Neuer Ordner“.
+    pack_new_folder: String,
+    /// Paket, das gerade in einen Ordner verschoben werden soll.
+    pack_moving: Option<PathBuf>,
     want_add_packs: bool,
     /// Beim Paketwechsel lief Live-Morph: nach dem Laden neu anwenden.
     reapply_live_after_zip: bool,
@@ -1259,6 +1267,10 @@ impl Default for CursorApp {
             pack_message: String::new(),
             pack_remove_armed: None,
             pack_search: String::new(),
+            pack_folder: String::new(),
+            pack_folders: Vec::new(),
+            pack_new_folder: String::new(),
+            pack_moving: None,
             want_add_packs: false,
             reapply_live_after_zip: false,
             resume_live: false,
@@ -2687,6 +2699,10 @@ impl CursorApp {
             packs::clean_orphans(&dir);
         }
         self.packs = packs_dir().map(|dir| packs::list_packs(&dir)).unwrap_or_default();
+        self.pack_folders = packs_dir().map(|dir| packs::list_folders(&dir)).unwrap_or_default();
+        if !self.pack_folder.is_empty() && !self.pack_folders.contains(&self.pack_folder) {
+            self.pack_folder.clear();
+        }
         self.packs_loaded = true;
     }
 
@@ -3129,6 +3145,56 @@ impl CursorApp {
             self.advance_pack_queue(ctx);
         }
         ctx.request_repaint();
+    }
+
+    /// Legt einen Unterordner in der Bibliothek an (Name aus dem Eingabefeld).
+    fn create_pack_folder(&mut self) {
+        let Some(dir) = packs_dir() else { return };
+        match packs::create_folder(&dir, &self.pack_new_folder) {
+            Ok(name) => {
+                self.pack_message = format!("Ordner „{name}“ angelegt.");
+                self.pack_new_folder.clear();
+            }
+            Err(message) => self.pack_message = message,
+        }
+        self.packs_loaded = false;
+    }
+
+    /// Löscht einen leeren Unterordner.
+    fn delete_pack_folder(&mut self, name: &str) {
+        let Some(dir) = packs_dir() else { return };
+        self.pack_message = match packs::delete_folder(&dir, name) {
+            Ok(()) => format!("Ordner „{name}“ gelöscht."),
+            Err(message) => message,
+        };
+        if self.pack_folder == name {
+            self.pack_folder.clear();
+        }
+        self.packs_loaded = false;
+    }
+
+    /// Verschiebt ein Paket in einen Ordner der Bibliothek (`""` = Hauptordner).
+    fn move_pack_to(&mut self, path: &Path, folder: &str) {
+        self.pack_moving = None;
+        // Das geöffnete Paket ist unter Windows gesperrt und lässt sich nicht verschieben.
+        if self.zip_path.as_deref() == Some(path) {
+            self.pack_message = "Das aktive Paket kann nicht verschoben werden. Wechsle zuerst zu einem anderen.".to_owned();
+            return;
+        }
+        let Some(dir) = packs_dir() else { return };
+        self.pack_message = match packs::move_pack(&dir, path, folder) {
+            Ok(new_path) => {
+                let target = if folder.is_empty() { "den Hauptordner".to_owned() } else { format!("den Ordner „{folder}“") };
+                let name = new_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                format!("„{name}“ liegt jetzt in {target}.")
+            }
+            Err(message) => message,
+        };
+        self.pack_thumbs.remove(path);
+        if self.pack_hover.as_deref() == Some(path) {
+            self.pack_hover = None;
+        }
+        self.packs_loaded = false;
     }
 
     fn remove_pack_file(&mut self, path: &Path) {

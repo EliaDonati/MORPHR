@@ -989,3 +989,10 @@ Der Eintrag für 0.29.5 fehlte in `intro.rs` (der Test `newest_entry_matches_car
 - „Alle installieren“ und die Vorschau-Downloads beziehen sich nur auf die gefilterten Pakete (praktisch: suchen, dann „Alle installieren“).
 - Nicht gefunden: Pakete in anderen, noch nicht geöffneten Ordnern (die Ordnerliste wird erst beim Öffnen geladen). Dafür zeigt die App „Keine Treffer … in dieser Ansicht“.
 - Nicht auf Windows gebaut; Typprüfung unter Linux ohne neue Fehler.
+
+### Eigene Ordner für Pakete (Version 0.30.3)
+- Bibliothek `%LOCALAPPDATA%\MORPHR\packs\` darf jetzt **eine Ebene** Unterordner haben (`packs\<Ordner>\<Paket>.zip`). `PackInfo` hat das Feld `folder` (leer = Hauptordner). `packs.rs` neu: `list_folders`, `create_folder` (Name wird bereinigt, keine Doppelten), `delete_folder` (nur leere Ordner), `move_pack` (Vorschau-Datei `.thumbs` wandert mit, nie überschreiben: „Name (2)“, Namen bleiben in der ganzen Bibliothek eindeutig), `in_library` (Haupt- oder Unterordner). `import_pack`, `remove_pack` und `clean_orphans` kennen die Unterordner (ein Paket in einem Unterordner wird nicht noch einmal in den Hauptordner kopiert). 3 neue Tests.
+- Tab „Pakete“ → Gruppe „Cursor-Pakete“: im Hauptordner ein Feld „Neuer Ordner …“ + „Ordner anlegen“, darunter Ordnerkarten („Öffnen“, bei 0 Paketen auch „Löschen“). Im Ordner: „Zurück“ + Pfad. Jede Paketkachel zeigt beim Darüberfahren links unten **„In Ordner“** → Leiste „… verschieben nach:“ mit „Hauptordner“ und allen Ordnern („Abbrechen“). Mit Suchbegriff werden alle Ordner durchsucht (Ordnerkarten ausgeblendet).
+- **Das aktive Paket lässt sich nicht verschieben** (die ZIP ist unter Windows geöffnet, `ZipArchive<File>`; genau wie beim Entfernen). Erst ein anderes Paket aktivieren.
+- Pro-App-Regeln und Profile verweisen weiter per **Namen** auf Pakete; die Ordner ändern daran nichts. Neue Downloads landen im Hauptordner.
+- Nicht auf Windows gebaut; Typprüfung unter Linux ohne neue Fehler. Auf Windows prüfen: Ordner anlegen, Paket verschieben (inkl. Vorschau), Ordner öffnen/zurück, leeren Ordner löschen, aktives Paket verschieben (Meldung), Neustart (Pakete in Ordnern werden gefunden).

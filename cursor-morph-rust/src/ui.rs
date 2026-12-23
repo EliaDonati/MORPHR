@@ -497,14 +497,14 @@ fn paint_folder_icon(painter: &egui::Painter, rect: egui::Rect) {
 }
 
 /// Kachel eines Cursor-Pakets mit Vorschau (Zeiger und Hand).
-/// Gibt zurück: (Kachel angeklickt, „Entfernen“ angeklickt, Maus über der Kachel).
+/// Gibt zurück: (Kachel angeklickt, „Entfernen“ angeklickt, Maus über der Kachel, „In Ordner“ angeklickt).
 fn pack_tile(
     ui: &mut egui::Ui,
     pack: &crate::packs::PackInfo,
     thumbs: Option<&Vec<PackThumbTex>>,
     active: bool,
     remove_armed: bool,
-) -> (bool, bool, bool) {
+) -> (bool, bool, bool, bool) {
     let size = egui::vec2(150.0, 134.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let remove_rect = egui::Rect::from_min_size(
@@ -512,6 +512,11 @@ fn pack_tile(
         egui::vec2(68.0, 22.0),
     );
     let remove = (!active).then(|| ui.interact(remove_rect, response.id.with("remove"), egui::Sense::click()));
+    let move_rect = egui::Rect::from_min_size(
+        egui::pos2(rect.left() + 6.0, rect.bottom() - 28.0),
+        egui::vec2(66.0, 22.0),
+    );
+    let mover = (!active).then(|| ui.interact(move_rect, response.id.with("move"), egui::Sense::click()));
     let ctx = ui.ctx().clone();
     let hover = ctx.animate_bool_with_time(response.id.with("hover"), response.hovered(), dur(0.12));
     let sel = ctx.animate_bool_with_time(response.id.with("sel"), active, dur(0.2));
@@ -579,7 +584,24 @@ fn pack_tile(
             MINT,
         );
     }
-    let hovered = response.hovered() || remove.as_ref().is_some_and(|r| r.hovered());
+    let hovered = response.hovered()
+        || remove.as_ref().is_some_and(|r| r.hovered())
+        || mover.as_ref().is_some_and(|r| r.hovered());
+    let mut move_clicked = false;
+    if let Some(mover) = mover {
+        if response.hovered() || mover.hovered() || remove.as_ref().is_some_and(|r| r.hovered()) {
+            let hot = mover.hovered();
+            painter.rect_filled(move_rect, 8.0, if hot { ACCENT.gamma_multiply(0.35) } else { SURFACE.gamma_multiply(0.9) });
+            painter.text(
+                move_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "In Ordner",
+                egui::FontId::proportional(12.0),
+                if hot { TEXT } else { TEXT_DIM },
+            );
+        }
+        move_clicked = mover.clicked();
+    }
     let mut remove_clicked = false;
     if let Some(remove) = remove {
         // Nur beim Darüberfahren (oder wenn die Rückfrage offen ist) sichtbar.
@@ -600,11 +622,11 @@ fn pack_tile(
         }
         remove_clicked = remove.clicked();
     }
-    let clicked = response.clicked() && !remove_clicked;
+    let clicked = response.clicked() && !remove_clicked && !move_clicked;
     if !active {
         let _ = response.on_hover_cursor(egui::CursorIcon::PointingHand);
     }
-    (clicked, remove_clicked, hovered)
+    (clicked, remove_clicked, hovered, move_clicked)
 }
 
 /// Eine Zeile der Download-Liste: ein Paket mit allen Qualitäten.
@@ -2738,30 +2760,155 @@ impl CursorApp {
         }
         let query = self.pack_search.trim().to_owned();
         ui.add_space(8.0);
+        // Mit Suchbegriff wird die ganze Bibliothek durchsucht, sonst nur der geöffnete Ordner.
+        let searching_library = !query.is_empty();
+        let current_folder = self.pack_folder.clone();
         let visible_packs: Vec<crate::packs::PackInfo> = packs
             .iter()
             .filter(|p| crate::packdl::matches_query(&p.name, &query))
+            .filter(|p| searching_library || p.folder == current_folder)
             .cloned()
             .collect();
+        let folder_rows: Vec<(String, usize)> = if searching_library || !current_folder.is_empty() {
+            Vec::new()
+        } else {
+            self.pack_folders
+                .iter()
+                .map(|name| (name.clone(), packs.iter().filter(|p| &p.folder == name).count()))
+                .collect()
+        };
+        let all_folders = self.pack_folders.clone();
+        let moving = self.pack_moving.clone();
+        let mut new_name = self.pack_new_folder.clone();
+        let mut open_folder: Option<String> = None;
+        let mut leave_folder = false;
+        let mut make_folder = false;
+        let mut delete_folder: Option<String> = None;
+        let mut start_move: Option<PathBuf> = None;
+        let mut move_to: Option<(PathBuf, String)> = None;
+        let mut cancel_move = false;
         group(ui, |ui| {
             title(ui, "Cursor-Pakete");
             hint(
                 ui,
                 "Jedes Paket ist ein ZIP mit Cursors (.ani, .cur, .ico, .png). MORPHR speichert eine Kopie (die Originale kannst du löschen) und merkt sich das gewählte Paket auch für den Autostart. Ein Klick auf eine Kachel wechselt das Paket; läuft Live-Morph, wird es mit den neuen Cursorn automatisch neu angewendet. Fährst du mit der Maus über eine Kachel, zeigt die Vorschau links die Cursor dieses Pakets.",
             );
+            hint(
+                ui,
+                "Ordnen: Mit „In Ordner“ (erscheint beim Darüberfahren) verschiebst du ein Paket in einen Ordner. Das aktive Paket lässt sich erst nach einem Wechsel verschieben.",
+            );
             ui.add_space(4.0);
-            if packs.is_empty() {
+            // Ordnerleiste: zurück aus einem Ordner bzw. neuen Ordner anlegen.
+            if !current_folder.is_empty() && !searching_library {
+                ui.horizontal(|ui| {
+                    let width = text_width(ui, "Zurück", 15.0) + 28.0;
+                    if paint_button(ui, egui::vec2(width, 30.0), "Zurück", Look::Quiet, true).clicked() {
+                        leave_folder = true;
+                    }
+                    ui.label(RichText::new(format!("Bibliothek / {current_folder}")).color(TEXT_DIM));
+                });
+                ui.add_space(4.0);
+            } else if !searching_library {
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut new_name)
+                            .hint_text("Neuer Ordner …")
+                            .char_limit(40)
+                            .desired_width(180.0),
+                    );
+                    let width = text_width(ui, "Ordner anlegen", 15.0) + 28.0;
+                    if paint_button(ui, egui::vec2(width, 30.0), "Ordner anlegen", Look::Quiet, !new_name.trim().is_empty())
+                        .clicked()
+                    {
+                        make_folder = true;
+                    }
+                });
+                ui.add_space(4.0);
+            } else {
+                hint(ui, "Die Suche durchsucht alle Ordner deiner Bibliothek.");
+            }
+            // Verschieben: Zielordner wählen.
+            if let Some(path) = &moving {
+                let current = packs.iter().find(|p| &p.path == path).map(|p| (p.name.clone(), p.folder.clone()));
+                egui::Frame::new()
+                    .fill(ACCENT.gamma_multiply(0.14))
+                    .stroke(egui::Stroke::new(1.0, ACCENT.gamma_multiply(0.5)))
+                    .corner_radius(10.0)
+                    .inner_margin(10.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let (name, at) = current.clone().unwrap_or_default();
+                        ui.label(RichText::new(format!("„{name}“ verschieben nach:")).strong().color(TEXT));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if chip(ui, "Hauptordner", at.is_empty()).clicked() && !at.is_empty() {
+                                move_to = Some((path.clone(), String::new()));
+                            }
+                            for folder in &all_folders {
+                                if chip(ui, folder, &at == folder).clicked() && &at != folder {
+                                    move_to = Some((path.clone(), folder.clone()));
+                                }
+                            }
+                            let width = text_width(ui, "Abbrechen", 14.0) + 24.0;
+                            if paint_button(ui, egui::vec2(width, 28.0), "Abbrechen", Look::Quiet, true).clicked() {
+                                cancel_move = true;
+                            }
+                        });
+                        if all_folders.is_empty() {
+                            hint(ui, "Lege zuerst oben im Hauptordner einen Ordner an.");
+                        }
+                    });
+                ui.add_space(6.0);
+            }
+            for (name, count) in &folder_rows {
+                egui::Frame::new()
+                    .fill(SURFACE)
+                    .corner_radius(10.0)
+                    .inner_margin(10.0)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let (icon, _) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::hover());
+                            paint_folder_icon(ui.painter(), icon);
+                            ui.vertical(|ui| {
+                                ui.label(RichText::new(name).strong().color(TEXT));
+                                ui.label(RichText::new(format!("{count} Paket(e)")).small().color(TEXT_DIM));
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let width = text_width(ui, "Öffnen", 15.0) + 28.0;
+                                if paint_button(ui, egui::vec2(width, 32.0), "Öffnen", Look::Quiet, true).clicked() {
+                                    open_folder = Some(name.clone());
+                                }
+                                if *count == 0 {
+                                    let width = text_width(ui, "Löschen", 15.0) + 28.0;
+                                    if paint_button(ui, egui::vec2(width, 32.0), "Löschen", Look::Quiet, true).clicked() {
+                                        delete_folder = Some(name.clone());
+                                    }
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(4.0);
+            }
+            if packs.is_empty() && folder_rows.is_empty() {
                 hint(ui, "Noch keine Pakete gespeichert. Lade unten ein Paket herunter oder füge dein eigenes ZIP hinzu.");
             } else if visible_packs.is_empty() {
-                hint(ui, &format!("Keine deiner Pakete passen zu „{query}“."));
+                if searching_library {
+                    hint(ui, &format!("Keine deiner Pakete passen zu „{query}“."));
+                } else if !current_folder.is_empty() {
+                    hint(ui, "Dieser Ordner ist leer. Verschiebe Pakete mit „In Ordner“ hierher.");
+                }
             } else {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
                     for pack in &visible_packs {
                         let is_active = active.as_deref() == Some(pack.path.as_path());
                         let armed = self.pack_remove_armed.as_deref() == Some(pack.path.as_path());
-                        let (clicked, remove_clicked, hovered) =
+                        let (clicked, remove_clicked, hovered, move_clicked) =
                             pack_tile(ui, pack, self.pack_thumbs.get(&pack.path), is_active, armed);
+                        if move_clicked {
+                            start_move = Some(pack.path.clone());
+                        }
                         if hovered {
                             hovered_now = Some(pack.path.clone());
                         }
@@ -2787,6 +2934,30 @@ impl CursorApp {
         if hovered_now != self.pack_hover {
             self.pack_hover = hovered_now;
             ctx.request_repaint();
+        }
+        self.pack_new_folder = new_name;
+        if let Some(folder) = open_folder {
+            self.pack_folder = folder;
+            self.pack_moving = None;
+        }
+        if leave_folder {
+            self.pack_folder.clear();
+            self.pack_moving = None;
+        }
+        if make_folder {
+            self.create_pack_folder();
+        }
+        if let Some(name) = delete_folder {
+            self.delete_pack_folder(&name);
+        }
+        if let Some(path) = start_move {
+            self.pack_moving = if self.pack_moving.as_ref() == Some(&path) { None } else { Some(path) };
+        }
+        if cancel_move {
+            self.pack_moving = None;
+        }
+        if let Some((path, folder)) = move_to {
+            self.move_pack_to(&path, &folder);
         }
 
         // Pakete zum Herunterladen (liegen auf GitHub im Ordner CursorPacks, nicht im Installer).
