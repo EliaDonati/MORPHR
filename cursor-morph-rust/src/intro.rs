@@ -293,6 +293,7 @@ pub fn releases_since<'a>(since: &str, current: &str) -> Vec<&'a Release> {
 }
 
 /// Tab-Schlüssel → Index in der Tab-Reihenfolge der App.
+#[cfg(test)]
 pub fn tab_index(key: &str) -> Option<usize> {
     ["cursor", "packs", "effects", "physics", "comfort", "profiles", "hotkeys", "apps", "system", "performance"]
         .iter()

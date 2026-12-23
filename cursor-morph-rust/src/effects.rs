@@ -899,6 +899,7 @@ pub fn clear_region(out: &mut [u8], r: Region) {
 }
 
 /// Bequeme Variante: frischer Puffer.
+#[cfg(test)]
 pub fn compose(base: &[u8], fx: &Fx, velocity: (f32, f32)) -> Vec<u8> {
     compose_with(base, fx, velocity, &Xf::default())
 }
@@ -1393,6 +1394,7 @@ pub struct Ripples {
 }
 
 impl Ripples {
+    #[cfg(test)]
     pub fn spawn(&mut self, x: i32, y: i32, right: bool) {
         self.spawn_tinted(x, y, right, None);
     }

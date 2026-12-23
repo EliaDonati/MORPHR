@@ -1602,7 +1602,7 @@ impl CursorApp {
                     // zeichnen. Dann echten Cursor zeigen und danach automatisch fortsetzen.
                     if is_live && last_desktop_check.elapsed() >= Duration::from_millis(100) {
                         last_desktop_check = Instant::now();
-                        let blocked = unsafe { input_desktop_blocked() };
+                        let blocked = input_desktop_blocked();
                         if blocked != secure_desktop {
                             secure_desktop = blocked;
                             shared.desktop_blocked.store(blocked, Ordering::Relaxed);
@@ -5307,6 +5307,7 @@ fn parse_ani(data: &[u8]) -> Result<CursorAsset, String> {
 /// Bilder in verschiedenen Größen enthalten (z. B. 256×256 und 96×96); Bilder dürfen auch als PNG
 /// oder mit 1–32 Bit vorliegen. Gewählt wird wie bei Windows: das kleinste Bild, das mindestens
 /// `wanted` Pixel groß ist, sonst das größte. Mit `usize::MAX` ergibt das immer das größte.
+#[cfg(test)]
 fn decode_cursor_icon(icon: &[u8], wanted: usize) -> Result<RawFrame, String> {
     cursorfmt::decode_icon(icon, wanted).map(|decoded| decoded.frame)
 }
